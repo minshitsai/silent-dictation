@@ -2,6 +2,9 @@ import Foundation
 
 /// Leave-one-slot-out cross-validation over the stored silent takes and motion controls.
 enum CrossValidation {
+    /// Rounds 1-5 were recorded back to back per phrase; later rounds are interleaved.
+    static let roundGroup = 5
+
     struct Fold {
         let train: [Int]
         let test: [Int]
@@ -11,10 +14,18 @@ enum CrossValidation {
         var trials = 0
         var top1 = 0
         var top3 = 0
+
+        mutating func add(_ label: UUID, _ ranked: [UUID]) {
+            trials += 1
+            if ranked.first == label { top1 += 1 }
+            if ranked.contains(label) { top3 += 1 }
+        }
     }
 
     struct Report {
         var phrases: [UUID: Tally] = [:]
+        /// Keyed by the first round of each group of `roundGroup` rounds.
+        var roundGroups: [Int: Tally] = [:]
         var controlTrials = 0
         var controlsRejected = 0
         /// Phrase takes whose phrase had no training example in their fold.
@@ -57,11 +68,10 @@ enum CrossValidation {
                 }
                 let ranked = classifier.match(example.trace)?.ranked ?? []
                 if let label = example.label {
-                    var tally = report.phrases[label, default: Tally()]
-                    tally.trials += 1
-                    if ranked.first == label { tally.top1 += 1 }
-                    if ranked.contains(label) { tally.top3 += 1 }
-                    report.phrases[label] = tally
+                    report.phrases[label, default: Tally()].add(label, ranked)
+                    if let slot = example.slotIndex {
+                        report.roundGroups[(slot - 1) / roundGroup * roundGroup + 1, default: Tally()].add(label, ranked)
+                    }
                 } else {
                     report.controlTrials += 1
                     if ranked.isEmpty { report.controlsRejected += 1 }
@@ -94,6 +104,11 @@ func runCrossValidation(folder: URL) -> Int32 {
         let overall = report.overall
         print("整體第一名\t\(percent(overall.top1, overall.trials))")
         print("整體前三名\t\(percent(overall.top3, overall.trials))")
+        for (first, tally) in report.roundGroups.sorted(by: { $0.key < $1.key }) {
+            let rounds = "第 \(first) 到 \(first + CrossValidation.roundGroup - 1) 輪"
+            print("\(rounds) 第一名\t\(percent(tally.top1, tally.trials))")
+            print("\(rounds) 前三名\t\(percent(tally.top3, tally.trials))")
+        }
         print("對照組拒絕\t\(percent(report.controlsRejected, report.controlTrials))")
         print("略過（該輪沒有同句的訓練錄製）\t\(report.skipped)")
         return 0
