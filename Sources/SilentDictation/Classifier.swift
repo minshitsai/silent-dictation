@@ -33,7 +33,7 @@ extension Prediction {
 
 struct ModelBundle: Codable {
     /// Raise when scoring changes; a saved model of another version is retrained from the stored takes.
-    static let currentVersion = 3
+    static let currentVersion = 4
     var version = currentVersion
     var id = UUID()
     var trainedAt = Date()

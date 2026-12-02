@@ -74,7 +74,7 @@ func runBenchmark(folder: URL) -> Int32 {
         // B needs takes from both rounds 1-5 and 6-10.
         guard forward.trials > 0, backward.trials > 0 else {
             print("B  無資料（需要第 1 到 5 輪與第 6 到 10 輪的錄製）")
-            print("A+B 只有 A")
+            print("A+B top1 \(a.top1)/\(a.trials)  top3 \(a.top3)/\(a.trials)  (A only)")
             return 0
         }
         print("B  top1 \(b.top1)/\(b.trials)  top3 \(b.top3)/\(b.trials)  (1-5->6-10 top1 \(forward.top1) top3 \(forward.top3) of \(forward.trials); 6-10->1-5 top1 \(backward.top1) top3 \(backward.top3) of \(backward.trials))")

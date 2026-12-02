@@ -98,6 +98,7 @@ final class Session: ObservableObject {
     private func loadModels() {
         let modelID = dataset.modelID
         let evaluationID = activeEvaluation?.modelID
+        let launchTakes = dataset.trainingTakes.map(\.id)
         guard modelID != nil || evaluationID != nil else { return }
         isLoadingModel = true
         let fileStore = store
@@ -109,8 +110,10 @@ final class Session: ObservableObject {
             model = loaded
             evaluationModel = evaluation
             isLoadingModel = false
-            // A model saved by an older version, or before the latest takes, is retrained from the stored takes.
-            if dataset.modelID != nil && currentModel == nil { train() }
+            // A model saved by an older version, or before the takes found at launch, is retrained from the stored takes.
+            // Takes recorded while loading only make the model stale the usual way.
+            guard modelID != nil, loaded?.trainingIDs != launchTakes else { return }
+            if isBusy { message = "模型需要重新訓練，錄製結束後請按「訓練」。" } else { train() }
         }
     }
 
