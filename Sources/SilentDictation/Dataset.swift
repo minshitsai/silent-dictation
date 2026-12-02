@@ -1,6 +1,6 @@
 import Foundation
 
-struct Phrase: Codable, Identifiable, Equatable {
+struct Phrase: Codable, Identifiable {
     var id = UUID()
     var text: String
 }
@@ -29,8 +29,7 @@ struct Take: Codable, Identifiable {
     let kind: TakeKind
     let phraseID: UUID?
     let label: String?
-    // The slot index. The key keeps its original name so existing dataset files load.
-    let pairIndex: Int?
+    let slotIndex: Int?
     let control: Control?
     let controlIndex: Int?
     let evaluationID: UUID?
@@ -45,6 +44,14 @@ struct Take: Codable, Identifiable {
     var audioStartedAtUptime: Double? = nil
     var transcript: String? = nil
     var transcriptionError: String? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        // Existing dataset files store the slot index as `pairIndex`.
+        case slotIndex = "pairIndex"
+        case id, kind, phraseID, label, control, controlIndex, evaluationID, evaluationIndex, recordedAt
+        case startedAtUptime, stoppedAtUptime, sampleCount, observedHz, supersededBy
+        case audioStartedAtUptime, transcript, transcriptionError
+    }
 }
 
 struct Trial: Codable {
@@ -92,6 +99,7 @@ struct Dataset: Codable {
     static let takeGoal = 5
     static let phraseLimit = 50
     static let phraseLength = 40
+    static let shortList = 10
     static let trainingControls: [Control] = [.idle, .head, .idle, .head]
     static let defaultPhrases = [
         "好，收到", "我晚點回你", "開會中", "謝謝", "等一下", "沒問題", "我在路上", "再說一次", "不用了", "我知道了",
@@ -122,7 +130,7 @@ struct Dataset: Codable {
     func take(in slot: Slot) -> Take? {
         takes.first {
             $0.supersededBy == nil && $0.kind == .silent &&
-            $0.phraseID == slot.phraseID && $0.pairIndex == slot.index
+            $0.phraseID == slot.phraseID && $0.slotIndex == slot.index
         }
     }
 
@@ -158,7 +166,7 @@ struct Dataset: Codable {
     }
 
     func evaluationTrials() -> [Trial] {
-        let repeats = phrases.count <= 10 ? 2 : 1
+        let repeats = phrases.count <= Self.shortList ? 2 : 1
         let phraseTrials = phrases.flatMap { Array(repeating: Trial(phrase: $0, control: nil), count: repeats) }
         return (phraseTrials + Self.trainingControls.map { Trial(phrase: nil, control: $0) }).shuffled()
     }

@@ -101,7 +101,8 @@ final class Session: ObservableObject {
 
     func displayMotion() -> [MotionSample] { feed.displaySamples() }
 
-    var activeEvaluation: Evaluation? { dataset.evaluations.last(where: { !$0.finished }) }
+    // Only the latest round can be active; an older unfinished round stays abandoned.
+    var activeEvaluation: Evaluation? { dataset.evaluations.last.flatMap { $0.finished ? nil : $0 } }
     var latestEvaluation: Evaluation? { dataset.evaluations.last }
     var currentModel: ModelBundle? {
         guard let model, model.trainingIDs == dataset.trainingTakes.map(\.id) else { return nil }
@@ -240,7 +241,7 @@ final class Session: ObservableObject {
             evaluationIndex = index
         }
         return Take(id: capture.id, kind: kind, phraseID: phrase?.id, label: phrase?.text,
-                    pairIndex: slotIndex, control: control, controlIndex: controlIndex,
+                    slotIndex: slotIndex, control: control, controlIndex: controlIndex,
                     evaluationID: evaluationID, evaluationIndex: evaluationIndex, recordedAt: capture.startedAt,
                     startedAtUptime: capture.startedAtUptime, stoppedAtUptime: stopUptime,
                     sampleCount: capture.samples.count, observedHz: hz)
@@ -301,7 +302,7 @@ final class Session: ObservableObject {
         }
     }
 
-    /// A round whose saved model cannot be opened no longer blocks starting a new one.
+    /// A round whose saved model cannot be opened can be abandoned.
     var canBeginEvaluation: Bool { canEvaluate && !isBusy && (activeEvaluation == nil || evaluationModel == nil) }
 
     func beginEvaluation() {

@@ -346,7 +346,7 @@ struct WorkspaceView: View {
                     EvaluationReport(evaluation: evaluation)
                 } else {
                     emptyCard("用新的錄製測準確度",
-                              "每句無聲默念一次（10 句以內各兩次），再加四個動作對照組，順序隨機。")
+                              "每句無聲默念一次（\(Dataset.shortList) 句以內各兩次），再加 \(Dataset.trainingControls.count) 個動作對照組，順序隨機。")
                 }
                 Button(session.latestEvaluation == nil ? "開始隨機評估" : "再評估一輪") {
                     session.beginEvaluation()

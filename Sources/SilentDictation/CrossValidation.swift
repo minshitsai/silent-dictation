@@ -27,7 +27,7 @@ enum CrossValidation {
         }
     }
 
-    /// Holds out every phrase take of one slot index at a time, then each control once. Values are example indices.
+    /// Values are example indices.
     static func folds(_ examples: [Example]) -> [Fold] {
         let all = Array(examples.indices)
         let slots = Set(examples.compactMap { $0.label == nil ? nil : $0.slotIndex }).sorted()

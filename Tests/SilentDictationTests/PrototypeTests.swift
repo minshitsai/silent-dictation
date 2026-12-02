@@ -41,7 +41,7 @@ struct PrototypeTests {
 
     @Test func predictionRanksTopThreeCandidates() throws {
         let phrases = (1...4).map { Phrase(text: "句子\($0)") }
-        let shapes = [(0, 4.0), (1, 4.0), (2, 4.0), (0, 2.0)]
+        let shapes = [(0, 4.0), (0, 3.0), (0, 2.0), (0, 6.0)]
         var examples = try zip(phrases, shapes).map { phrase, shape in
             Example(label: phrase.id, slotIndex: 1,
                     trace: try #require(Trace(motion(shape.0, duration: 1.5, cycles: shape.1))))
@@ -50,7 +50,12 @@ struct PrototypeTests {
         examples.append(Example(label: nil, slotIndex: nil, trace: idle, control: .idle))
         let model = ModelBundle(phrases: phrases, trainingIDs: [], classifier: MotionClassifier(examples))
 
-        let prediction = model.predict(Trace(motion(0, duration: 1.9, warp: 1.2)))
+        let query = try #require(Trace(motion(0, duration: 1.9, warp: 1.2)))
+        let prediction = model.predict(query)
+        let byDistance = examples.prefix(phrases.count).sorted {
+            query.relativeMotion.distance(to: $0.trace.relativeMotion) < query.relativeMotion.distance(to: $1.trace.relativeMotion)
+        }
+        #expect(prediction.candidates.map(\.id) == byDistance.prefix(MotionClassifier.candidateLimit).compactMap(\.label))
         #expect(prediction.candidates.count == MotionClassifier.candidateLimit)
         #expect(prediction.phraseID == phrases[0].id)
         #expect(Set(prediction.candidates.map(\.id)).count == MotionClassifier.candidateLimit)
@@ -215,7 +220,7 @@ struct PrototypeTests {
 
     private func take(kind: TakeKind, phrase: Phrase? = nil, slotIndex: Int? = nil,
                       controlIndex: Int? = nil) -> Take {
-        Take(id: UUID(), kind: kind, phraseID: phrase?.id, label: phrase?.text, pairIndex: slotIndex,
+        Take(id: UUID(), kind: kind, phraseID: phrase?.id, label: phrase?.text, slotIndex: slotIndex,
              control: controlIndex.map { Dataset.trainingControls[$0] }, controlIndex: controlIndex,
              evaluationID: nil, evaluationIndex: nil, recordedAt: Date(), startedAtUptime: 100,
              stoppedAtUptime: 102, sampleCount: 101, observedHz: 50)
