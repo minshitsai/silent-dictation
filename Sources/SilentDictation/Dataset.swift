@@ -40,6 +40,8 @@ struct Take: Codable, Identifiable {
     let sampleCount: Int
     let observedHz: Double
     var supersededBy: UUID?
+    /// The phrase the user confirmed for a practice take; such a take then trains.
+    var confirmedPhraseID: UUID? = nil
     // Spoken-take details from older datasets, kept so saving does not drop them.
     var audioStartedAtUptime: Double? = nil
     var transcript: String? = nil
@@ -49,7 +51,7 @@ struct Take: Codable, Identifiable {
         // Existing dataset files store the slot index as `pairIndex`.
         case slotIndex = "pairIndex"
         case id, kind, phraseID, label, control, controlIndex, evaluationID, evaluationIndex, recordedAt
-        case startedAtUptime, stoppedAtUptime, sampleCount, observedHz, supersededBy
+        case startedAtUptime, stoppedAtUptime, sampleCount, observedHz, supersededBy, confirmedPhraseID
         case audioStartedAtUptime, transcript, transcriptionError
     }
 }
@@ -96,7 +98,8 @@ struct Evaluation: Codable, Identifiable {
 }
 
 struct Dataset: Codable {
-    static let rounds = 10
+    /// Collection goal per phrase; accuracy stops rising after about four rounds. Takes from earlier, longer goals still train.
+    static let rounds = 5
     // Training needs at least two phrases.
     static let phraseMinimum = 2
     static let phraseLimit = 50
@@ -104,7 +107,7 @@ struct Dataset: Codable {
     static let shortList = 10
     static let evaluationControls: [Control] = [.idle, .head, .idle, .head]
     // The first four keep the original controls so existing datasets stay valid.
-    static let trainingControls: [Control] = [.idle, .head, .idle, .head] + Array(repeating: .idle, count: 8)
+    static let trainingControls: [Control] = [.idle, .head, .idle, .head] + Array(repeating: .idle, count: rounds - 2)
     private static let idleControls = trainingControls.indices.filter { trainingControls[$0] == .idle }
     static let headControls = trainingControls.indices.filter { trainingControls[$0] == .head }
 
@@ -195,11 +198,17 @@ struct Dataset: Codable {
         }
     }
 
+    /// Every live silent take, confirmed practice take, and control, including rounds and controls beyond the current goal.
     var trainingTakes: [Take] {
+        let live = takes.filter { $0.supersededBy == nil }
         let silent = phrases.flatMap { phrase in
-            (1...Self.rounds).compactMap { take(in: Slot(phraseID: phrase.id, index: $0)) }
+            live.filter { $0.kind == .silent && $0.phraseID == phrase.id && $0.slotIndex != nil }
+                .sorted { ($0.slotIndex ?? 0) < ($1.slotIndex ?? 0) }
+                + live.filter { $0.kind == .practice && $0.confirmedPhraseID == phrase.id }
         }
-        return silent + Self.trainingControls.indices.compactMap(trainingControl)
+        let controls = live.filter { $0.kind == .trainingControl && $0.controlIndex != nil }
+            .sorted { ($0.controlIndex ?? 0) < ($1.controlIndex ?? 0) }
+        return silent + controls
     }
 
     func evaluationTrials() -> [Trial] {
@@ -258,7 +267,9 @@ struct DatasetStore {
     }
 
     func readModel(_ id: UUID) throws -> ModelBundle {
-        try decoder.decode(ModelBundle.self, from: Data(contentsOf: modelURL(id)))
+        let model = try decoder.decode(ModelBundle.self, from: Data(contentsOf: modelURL(id)))
+        guard model.version == ModelBundle.currentVersion else { throw PrototypeError.message("模型版本已過期。") }
+        return model
     }
 
     func removeUncommittedFiles(_ id: UUID) {

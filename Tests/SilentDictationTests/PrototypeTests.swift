@@ -84,6 +84,36 @@ struct PrototypeTests {
         #expect(classifier.match(query)?.ranked == [near])
     }
 
+    @Test func oneRestlessIdleTakeDoesNotRemoveTheIdleGate() throws {
+        let phrase = UUID()
+        var examples = try (1...3).map { slot in
+            Example(label: phrase, slotIndex: slot, trace: try #require(Trace(motion(0, duration: 1.5, warp: 1 + 0.1 * Double(slot)))))
+        }
+        for amplitude in [0.002, 0.003, 0.004, 0.2] {
+            let trace = try #require(Trace(motion(2, duration: 1.5, amplitude: amplitude, cycles: 7)))
+            examples.append(Example(label: nil, slotIndex: nil, trace: trace, control: .idle))
+        }
+        let classifier = MotionClassifier(examples)
+        #expect(classifier.calibration.minimumMagnitude != nil)
+        #expect(classifier.match(try #require(Trace(motion(0, duration: 1.5, amplitude: 0.004)))) == nil)
+        #expect(classifier.match(try #require(Trace(motion(0, duration: 1.6, warp: 1.15))))?.ranked == [phrase])
+    }
+
+    @Test func modelOfAnOlderVersionIsNotLoaded() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DatasetStore(folder: folder)
+        _ = try store.load()
+        let trace = try #require(Trace(motion(0, duration: 1.5)))
+        var model = ModelBundle(phrases: [], trainingIDs: [],
+                                classifier: MotionClassifier([Example(label: UUID(), slotIndex: 1, trace: trace)]))
+        try store.writeModel(model)
+        #expect(throws: Never.self) { try store.readModel(model.id) }
+        model.version -= 1
+        try store.writeModel(model)
+        #expect(throws: PrototypeError.self) { try store.readModel(model.id) }
+    }
+
     @Test func phraseRevisionValidatesAndKeepsOnlyUnchangedPhrases() throws {
         let dataset = Dataset()
         #expect(dataset.phrases.count == 20)
@@ -129,9 +159,10 @@ struct PrototypeTests {
         dataset.phrases = Array(dataset.phrases.prefix(3))
         let steps = recordAll(&dataset, from: 0)
 
-        let idleIndexByRound = [0, 2, 4, 5, 6, 7, 8, 9, 10, 11]
+        let idleIndexByRound = [0, 2, 4, 5, 6]
+        #expect(Dataset.trainingControls.count == 7)
         var expected: [Dataset.Step] = []
-        for round in 1...10 {
+        for round in 1...5 {
             expected += dataset.phrases.map { .slot(Slot(phraseID: $0.id, index: round)) }
             expected.append(.control(idleIndexByRound[round - 1]))
             if round == 1 { expected += [.control(1), .control(3)] }
@@ -161,7 +192,7 @@ struct PrototypeTests {
         #expect(dataset.nextStep == .control(2))
     }
 
-    @Test func backToBackDatasetResumesAtRoundSix() throws {
+    @Test func backToBackDatasetOnlyNeedsItsRemainingIdleControls() throws {
         var dataset = Dataset()
         dataset.phrases = Array(dataset.phrases.prefix(3))
         var clock = 0.0
@@ -175,13 +206,28 @@ struct PrototypeTests {
             clock += 1
             dataset.takes.append(take(kind: .trainingControl, controlIndex: index, at: Date(timeIntervalSince1970: clock)))
         }
-        #expect(dataset.nextStep == .slot(Slot(phraseID: dataset.phrases[0].id, index: 6)))
-
-        let steps = recordAll(&dataset, from: clock)
-        #expect(Array(steps.prefix(4)) == dataset.phrases.map { .slot(Slot(phraseID: $0.id, index: 6)) }
-            + [.control(Dataset.idleControl(round: 6))])
-        #expect(Array(steps.suffix(3)) == (3...5).map { .control(Dataset.idleControl(round: $0)) })
+        #expect(recordAll(&dataset, from: clock) == (3...5).map { .control(Dataset.idleControl(round: $0)) })
         #expect(Dataset.trainingControls.indices.allSatisfy { dataset.trainingControl($0) != nil })
+    }
+
+    @Test func tenRoundDatasetIsCompleteAndTrainsOnEveryTake() throws {
+        var dataset = Dataset()
+        dataset.phrases = Array(dataset.phrases.prefix(3))
+        var clock = 0.0
+        for slot in 1...10 {
+            for phrase in dataset.phrases {
+                clock += 1
+                dataset.takes.append(take(kind: .silent, phrase: phrase, slotIndex: slot, at: Date(timeIntervalSince1970: clock)))
+            }
+        }
+        for (index, control) in ([.idle, .head, .idle, .head] + Array(repeating: Control.idle, count: 8)).enumerated() {
+            clock += 1
+            dataset.takes.append(take(kind: .trainingControl, control: control, controlIndex: index, at: Date(timeIntervalSince1970: clock)))
+        }
+        #expect(dataset.nextStep == nil)
+        #expect(dataset.phrases.allSatisfy { dataset.takeCount(for: $0.id) == Dataset.rounds })
+        #expect(dataset.trainingTakes.count == 3 * 10 + 12)
+        #expect(Set(dataset.trainingTakes.map(\.id)) == Set(dataset.takes.map(\.id)))
     }
 
     @Test func trainUsesSilentTakesAndControlsOnly() throws {
@@ -215,6 +261,41 @@ struct PrototypeTests {
         try store.writeModel(fitted)
         let restored = try store.readModel(fitted.id)
         #expect(restored.predict(Trace(motion(0, duration: 1.7, warp: 1.25))).phraseID == testPhrase.id)
+    }
+
+    @Test func confirmedPracticeTakeTrainsButStaysOutOfCrossValidation() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DatasetStore(folder: folder)
+        var dataset = try store.load()
+        dataset.phrases = Array(dataset.phrases.prefix(2))
+        for (channel, phrase) in dataset.phrases.enumerated() {
+            for slot in 1...2 {
+                let example = take(kind: .silent, phrase: phrase, slotIndex: slot)
+                try store.writeMotion(motion(channel, duration: 1.5, warp: 1 + 0.1 * Double(slot)), id: example.id)
+                dataset.takes.append(example)
+            }
+        }
+        var confirmed = take(kind: .practice)
+        confirmed.confirmedPhraseID = dataset.phrases[1].id
+        let unconfirmed = take(kind: .practice)
+        for practice in [confirmed, unconfirmed] {
+            try store.writeMotion(motion(1, duration: 1.7, warp: 1.2), id: practice.id)
+            dataset.takes.append(practice)
+        }
+        try store.save(dataset)
+
+        let loaded = try store.load()
+        #expect(loaded.trainingTakes.contains { $0.id == confirmed.id })
+        #expect(!loaded.trainingTakes.contains { $0.id == unconfirmed.id })
+        let model = try ModelBundle.train(dataset: loaded, store: store)
+        #expect(model.trainingIDs.count == 5)
+        #expect(model.classifier.examples.filter { $0.label == dataset.phrases[1].id }.count == 3)
+
+        let examples = try ModelBundle.loadExamples(loaded.trainingTakes, store: store)
+        let practiceIndex = try #require(loaded.trainingTakes.firstIndex { $0.id == confirmed.id })
+        #expect(CrossValidation.folds(examples).allSatisfy { !$0.train.contains(practiceIndex) && !$0.test.contains(practiceIndex) })
+        #expect(CrossValidation.run(examples).overall.trials == 4)
     }
 
     @Test func legacyDatasetWithSpokenTakesAndTwoModelEvaluationsLoads() throws {
@@ -330,10 +411,10 @@ struct PrototypeTests {
         }
     }
 
-    private func take(kind: TakeKind, phrase: Phrase? = nil, slotIndex: Int? = nil,
+    private func take(kind: TakeKind, phrase: Phrase? = nil, slotIndex: Int? = nil, control: Control? = nil,
                       controlIndex: Int? = nil, at recordedAt: Date = Date()) -> Take {
         Take(id: UUID(), kind: kind, phraseID: phrase?.id, label: phrase?.text, slotIndex: slotIndex,
-             control: controlIndex.map { Dataset.trainingControls[$0] }, controlIndex: controlIndex,
+             control: control ?? controlIndex.map { Dataset.trainingControls[$0] }, controlIndex: controlIndex,
              evaluationID: nil, evaluationIndex: nil, recordedAt: recordedAt, startedAtUptime: 100,
              stoppedAtUptime: 102, sampleCount: 101, observedHz: 50)
     }

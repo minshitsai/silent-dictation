@@ -42,9 +42,9 @@ enum CrossValidation {
         }
     }
 
-    /// Values are example indices.
+    /// Values are example indices. Phrase takes without a slot (confirmed practice takes) are left out so results stay comparable.
     static func folds(_ examples: [Example]) -> [Fold] {
-        let all = Array(examples.indices)
+        let all = examples.indices.filter { examples[$0].label == nil || examples[$0].slotIndex != nil }
         let slots = Set(examples.compactMap { $0.label == nil ? nil : $0.slotIndex }).sorted()
         let slotFolds = slots.map { slot in
             Fold(train: all.filter { examples[$0].label == nil || examples[$0].slotIndex != slot },
