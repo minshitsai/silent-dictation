@@ -12,6 +12,9 @@ enum Entry {
             let path = arguments.dropFirst(index + 1).first.flatMap { $0.hasPrefix("-") ? nil : $0 }
             let folder = path.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? DatasetStore.defaultFolder
             exit(runCrossValidation(folder: folder))
+        } else if let index = arguments.firstIndex(of: "--benchmark") {
+            let path = arguments.dropFirst(index + 1).first.flatMap { $0.hasPrefix("-") ? nil : $0 }
+            exit(runBenchmark(folder: path.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? DatasetStore.defaultFolder))
         } else {
             SilentDictationApp.main()
         }

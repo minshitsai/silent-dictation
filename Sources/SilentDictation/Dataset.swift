@@ -267,9 +267,7 @@ struct DatasetStore {
     }
 
     func readModel(_ id: UUID) throws -> ModelBundle {
-        let model = try decoder.decode(ModelBundle.self, from: Data(contentsOf: modelURL(id)))
-        guard model.version == ModelBundle.currentVersion else { throw PrototypeError.message("模型版本已過期。") }
-        return model
+        try decoder.decode(ModelBundle.self, from: Data(contentsOf: modelURL(id)))
     }
 
     func removeUncommittedFiles(_ id: UUID) {

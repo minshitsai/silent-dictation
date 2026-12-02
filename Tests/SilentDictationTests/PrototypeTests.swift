@@ -15,7 +15,7 @@ struct PrototypeTests {
             Example(label: second, slotIndex: 1, trace: other),
             Example(label: nil, slotIndex: nil, trace: idle)
         ])
-        #expect(reference.distance(to: newTempo) < reference.distance(to: other))
+        #expect(reference.shape.distance(to: newTempo.shape) < reference.shape.distance(to: other.shape))
         #expect(classifier.match(newTempo)?.ranked.first == first)
         #expect(classifier.match(idle) == nil)
     }
@@ -53,7 +53,7 @@ struct PrototypeTests {
         let query = try #require(Trace(motion(0, duration: 1.9, warp: 1.2)))
         let prediction = model.predict(query)
         let byDistance = examples.prefix(phrases.count).sorted {
-            query.relativeMotion.distance(to: $0.trace.relativeMotion) < query.relativeMotion.distance(to: $1.trace.relativeMotion)
+            query.shape.distance(to: $0.trace.shape) < query.shape.distance(to: $1.trace.shape)
         }
         #expect(prediction.candidates.map(\.id) == byDistance.prefix(MotionClassifier.candidateLimit).compactMap(\.label))
         #expect(prediction.candidates.count == MotionClassifier.candidateLimit)
@@ -73,7 +73,7 @@ struct PrototypeTests {
         }
         let classifier = MotionClassifier(examples)
         let query = try #require(Trace(motion(0, duration: 1.6, warp: 1.1)))
-        #expect(query.relativeMotion.distance(to: examples[1].trace.relativeMotion) > classifier.maxDistance)
+        #expect(query.shape.distance(to: examples[1].trace.shape) > classifier.maxDistance)
         #expect(classifier.match(query)?.ranked == [near])
     }
 
@@ -105,6 +105,79 @@ struct PrototypeTests {
         model.version -= 1
         try store.writeModel(model)
         #expect(throws: PrototypeError.self) { try store.readModel(model.id) }
+
+        // A version 2 file holds 40-step traces, which must be refused before they are read.
+        let file = folder.appendingPathComponent("models/\(model.id.uuidString).json")
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var classifier = try #require(json["classifier"] as? [String: Any])
+        classifier["examples"] = [["label": UUID().uuidString, "slotIndex": 1, "trace": ["values": Array(repeating: 0.0, count: 240)]]]
+        json["classifier"] = classifier
+        json["version"] = 2
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        #expect(throws: PrototypeError.self) { try store.readModel(model.id) }
+    }
+
+    @Test func phraseRidgeScoresTheMouthedPhraseHighest() throws {
+        let labels = [UUID(), UUID(), UUID()]
+        var shapes: [Shape] = []
+        var trainingLabels: [UUID] = []
+        for (channel, label) in labels.enumerated() {
+            for take in 1...3 {
+                shapes.append(try #require(Trace(motion(channel, duration: 1.5, warp: 1 + 0.08 * Double(take)))).shape)
+                trainingLabels.append(label)
+            }
+        }
+        let ridge = try #require(PhraseRidge(shapes: shapes, labels: trainingLabels))
+        for (channel, label) in labels.enumerated() {
+            let scores = ridge.scores(try #require(Trace(motion(channel, duration: 1.7, warp: 1.15))).shape)
+            #expect(ridge.classes[scores.indices.max { scores[$0] < scores[$1] }!] == label)
+        }
+        #expect(PhraseRidge(shapes: Array(shapes.prefix(3)), labels: Array(trainingLabels.prefix(3))) == nil)
+    }
+
+    @Test func phraseRidgeWithOneTakePerPhraseUsesTheDefaultPenalty() throws {
+        let labels = [UUID(), UUID(), UUID()]
+        let shapes = try labels.indices.map { try #require(Trace(motion($0, duration: 1.5))).shape }
+        let ridge = try #require(PhraseRidge(shapes: shapes, labels: labels))
+        #expect(ridge.alpha == PhraseRidge.defaultAlpha)
+        for (channel, label) in labels.enumerated() {
+            let scores = ridge.scores(try #require(Trace(motion(channel, duration: 1.7, warp: 1.15))).shape)
+            #expect(ridge.classes[scores.indices.max { scores[$0] < scores[$1] }!] == label)
+        }
+        let twoTakes = try labels.indices.flatMap { channel in
+            try (1...2).map { take in try #require(Trace(motion(channel, duration: 1.5, warp: 1 + 0.1 * Double(take)))).shape }
+        }
+        #expect(PhraseRidge(shapes: twoTakes, labels: labels.flatMap { [$0, $0] })?.alpha != nil)
+    }
+
+    @Test func savedClassifierRebuildsTheSameMatches() throws {
+        var examples: [Example] = []
+        for (channel, label) in [UUID(), UUID()].enumerated() {
+            for slot in 1...2 {
+                examples.append(Example(label: label, slotIndex: slot,
+                                        trace: try #require(Trace(motion(channel, duration: 1.5, warp: 1 + 0.1 * Double(slot))))))
+            }
+        }
+        let classifier = MotionClassifier(examples)
+        let restored = try JSONDecoder().decode(MotionClassifier.self, from: JSONEncoder().encode(classifier))
+        let query = try #require(Trace(motion(1, duration: 1.6, warp: 1.2)))
+        #expect(restored.match(query)?.ranked == classifier.match(query)?.ranked)
+        #expect(restored.maxDistance == classifier.maxDistance)
+    }
+
+    @Test func benchmarkTrainsOnOneHalfOfTheRoundsAndTestsTheOther() throws {
+        var examples: [Example] = []
+        for (channel, label) in [UUID(), UUID()].enumerated() {
+            for slot in 1...10 {
+                examples.append(Example(label: label, slotIndex: slot,
+                                        trace: try #require(Trace(motion(channel, duration: 1.5, warp: 1 + 0.03 * Double(slot))))))
+            }
+        }
+        examples.append(Example(label: nil, slotIndex: nil, trace: try #require(Trace(motion(nil, duration: 1.5))), control: .idle))
+        let result = Benchmark.run(training: examples, fresh: Array(examples.prefix(3)) + [examples.last!])
+        #expect(result.forward.trials == 10 && result.backward.trials == 10)
+        #expect(result.forward.top1 == 10 && result.backward.top1 == 10)
+        #expect(result.a.trials == 3 && result.a.controls == 1 && result.a.rejected == 1)
     }
 
     @Test func phraseRevisionValidatesAndKeepsOnlyUnchangedPhrases() throws {
