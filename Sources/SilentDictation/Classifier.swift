@@ -116,7 +116,7 @@ struct MotionClassifier: Codable {
         // Learn a motion range only where controls and phrases are separated in the training set.
         // The idle bound uses the typical idle take and the quietest phrases, so one restless idle take cannot remove it.
         let typicalIdle = idle.isEmpty ? nil : idle[idle.count / 2]
-        let quietPhrase = magnitudes.isEmpty ? nil : magnitudes[magnitudes.count / 20]
+        let quietPhrase = magnitudes.isEmpty ? nil : magnitudes[magnitudes.count / 20] // 5th percentile
         let minimum = typicalIdle.flatMap { idle in
             quietPhrase.flatMap { $0 > idle ? ($0 + idle) / 2 : nil }
         }
@@ -176,8 +176,8 @@ struct Trace: Codable {
             let channel = index % Self.channels
             let window = max(0, step - radius)...min(Self.steps - 1, step + radius)
             let mean = window.reduce(0.0) { $0 + values[$1 * Self.channels + channel] } / Double(window.count)
-            // Emphasize rotation and remove slower drift before comparing motion shape.
-            return (values[index] - mean) * (channel < 3 ? 2.5 : 1)
+            // Remove slower drift before comparing motion shape.
+            return values[index] - mean
         }
         let amplitude = max(0.025, Self.rms(centered))
         var scaled = centered.map { $0 / amplitude }

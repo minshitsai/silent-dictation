@@ -176,6 +176,8 @@ final class Session: ObservableObject {
         if capture != nil { finishRecording(); return }
         guard let prompt, canRecord else { return }
         message = nil
+        practiceResult = nil
+        practiceTakeID = nil
         let startedAt = Date()
         capture = Capture(id: UUID(), prompt: prompt, startedAt: startedAt,
                           startedAtUptime: ProcessInfo.processInfo.systemUptime)
@@ -283,7 +285,7 @@ final class Session: ObservableObject {
 
     /// Keeps the last practice take as a training example of `phraseID` and retrains.
     func confirmPractice(_ phraseID: UUID) {
-        guard !isBusy, practiceResult != nil, let id = practiceTakeID,
+        guard canTrain, practiceResult != nil, let id = practiceTakeID,
               let phrase = dataset.phrases.first(where: { $0.id == phraseID }),
               let index = dataset.takes.firstIndex(where: { $0.id == id }) else { return }
         var updated = dataset

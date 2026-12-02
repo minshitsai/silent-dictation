@@ -203,11 +203,11 @@ struct Dataset: Codable {
         let live = takes.filter { $0.supersededBy == nil }
         let silent = phrases.flatMap { phrase in
             live.filter { $0.kind == .silent && $0.phraseID == phrase.id && $0.slotIndex != nil }
-                .sorted { $0.slotIndex! < $1.slotIndex! }
+                .sorted { ($0.slotIndex ?? 0) < ($1.slotIndex ?? 0) }
                 + live.filter { $0.kind == .practice && $0.confirmedPhraseID == phrase.id }
         }
         let controls = live.filter { $0.kind == .trainingControl && $0.controlIndex != nil }
-            .sorted { $0.controlIndex! < $1.controlIndex! }
+            .sorted { ($0.controlIndex ?? 0) < ($1.controlIndex ?? 0) }
         return silent + controls
     }
 
