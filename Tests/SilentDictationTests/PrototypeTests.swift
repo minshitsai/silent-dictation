@@ -256,6 +256,41 @@ struct PrototypeTests {
         #expect(restored.predict(Trace(motion(0, duration: 1.7, warp: 1.25))).phraseID == testPhrase.id)
     }
 
+    @Test func confirmedPracticeTakeTrainsButStaysOutOfCrossValidation() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DatasetStore(folder: folder)
+        var dataset = try store.load()
+        dataset.phrases = Array(dataset.phrases.prefix(2))
+        for (channel, phrase) in dataset.phrases.enumerated() {
+            for slot in 1...2 {
+                let example = take(kind: .silent, phrase: phrase, slotIndex: slot)
+                try store.writeMotion(motion(channel, duration: 1.5, warp: 1 + 0.1 * Double(slot)), id: example.id)
+                dataset.takes.append(example)
+            }
+        }
+        var confirmed = take(kind: .practice)
+        confirmed.confirmedPhraseID = dataset.phrases[1].id
+        let unconfirmed = take(kind: .practice)
+        for practice in [confirmed, unconfirmed] {
+            try store.writeMotion(motion(1, duration: 1.7, warp: 1.2), id: practice.id)
+            dataset.takes.append(practice)
+        }
+        try store.save(dataset)
+
+        let loaded = try store.load()
+        #expect(loaded.trainingTakes.contains { $0.id == confirmed.id })
+        #expect(!loaded.trainingTakes.contains { $0.id == unconfirmed.id })
+        let model = try ModelBundle.train(dataset: loaded, store: store)
+        #expect(model.trainingIDs.count == 5)
+        #expect(model.classifier.examples.filter { $0.label == dataset.phrases[1].id }.count == 3)
+
+        let examples = try ModelBundle.loadExamples(loaded.trainingTakes, store: store)
+        let practiceIndex = try #require(loaded.trainingTakes.firstIndex { $0.id == confirmed.id })
+        #expect(CrossValidation.folds(examples).allSatisfy { !$0.train.contains(practiceIndex) && !$0.test.contains(practiceIndex) })
+        #expect(CrossValidation.run(examples).overall.trials == 4)
+    }
+
     @Test func legacyDatasetWithSpokenTakesAndTwoModelEvaluationsLoads() throws {
         let folder = temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

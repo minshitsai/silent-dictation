@@ -40,6 +40,8 @@ struct Take: Codable, Identifiable {
     let sampleCount: Int
     let observedHz: Double
     var supersededBy: UUID?
+    /// The phrase the user confirmed for a practice take; such a take then trains.
+    var confirmedPhraseID: UUID? = nil
     // Spoken-take details from older datasets, kept so saving does not drop them.
     var audioStartedAtUptime: Double? = nil
     var transcript: String? = nil
@@ -49,7 +51,7 @@ struct Take: Codable, Identifiable {
         // Existing dataset files store the slot index as `pairIndex`.
         case slotIndex = "pairIndex"
         case id, kind, phraseID, label, control, controlIndex, evaluationID, evaluationIndex, recordedAt
-        case startedAtUptime, stoppedAtUptime, sampleCount, observedHz, supersededBy
+        case startedAtUptime, stoppedAtUptime, sampleCount, observedHz, supersededBy, confirmedPhraseID
         case audioStartedAtUptime, transcript, transcriptionError
     }
 }
@@ -196,12 +198,13 @@ struct Dataset: Codable {
         }
     }
 
-    /// Every live silent take and control, including rounds and controls beyond the current goal.
+    /// Every live silent take, confirmed practice take, and control, including rounds and controls beyond the current goal.
     var trainingTakes: [Take] {
         let live = takes.filter { $0.supersededBy == nil }
         let silent = phrases.flatMap { phrase in
             live.filter { $0.kind == .silent && $0.phraseID == phrase.id && $0.slotIndex != nil }
                 .sorted { $0.slotIndex! < $1.slotIndex! }
+                + live.filter { $0.kind == .practice && $0.confirmedPhraseID == phrase.id }
         }
         let controls = live.filter { $0.kind == .trainingControl && $0.controlIndex != nil }
             .sorted { $0.controlIndex! < $1.controlIndex! }

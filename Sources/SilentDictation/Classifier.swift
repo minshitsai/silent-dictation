@@ -57,7 +57,7 @@ struct ModelBundle: Codable {
             guard let trace = Trace(try store.readMotion(take.id)) else {
                 throw PrototypeError.message("有一筆訓練錄製不完整，請重錄該筆。")
             }
-            return Example(label: take.phraseID, slotIndex: take.slotIndex, trace: trace, control: take.control)
+            return Example(label: take.confirmedPhraseID ?? take.phraseID, slotIndex: take.slotIndex, trace: trace, control: take.control)
         }
     }
 
