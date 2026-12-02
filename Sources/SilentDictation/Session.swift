@@ -1,56 +1,46 @@
 import AppKit
-import AVFoundation
 import Foundation
 
 enum Section: String, CaseIterable, Identifiable {
-    case collect = "Collect"
-    case practice = "Try it"
-    case evaluate = "Evaluate"
+    case collect = "收集"
+    case practice = "試用"
+    case evaluate = "評估"
     var id: Self { self }
 }
 
 enum Prompt {
-    case pair(Phrase, PairSlot, TakeKind)
+    case phrase(Phrase, Slot)
     case control(Int)
     case practice
     case evaluation(UUID, Int, Trial)
     case dictation
 
-    var usesMicrophone: Bool {
-        if case .pair(_, _, .spoken) = self { return true }
-        return false
-    }
-
     var title: String {
         switch self {
-        case let .pair(phrase, _, _): return phrase.text
+        case let .phrase(phrase, _): return phrase.text
         case let .control(index): return Dataset.trainingControls[index].title
-        case .practice: return "Choose a phrase"
+        case .practice: return "任選一句"
         case let .evaluation(_, _, trial): return trial.title
-        case .dictation: return "Silent dictation"
+        case .dictation: return "無聲聽寫"
         }
     }
 
     var modeTitle: String {
-        if usesMicrophone { return "SAY IT ALOUD" }
         switch self {
-        case .control: return "MOTION CONTROL"
-        case let .evaluation(_, _, trial) where trial.control != nil: return "MOTION CONTROL"
-        default:
-            return "MOUTH IT SILENTLY"
+        case .control: return "動作對照組"
+        case let .evaluation(_, _, trial) where trial.control != nil: return "動作對照組"
+        default: return "無聲默念"
         }
     }
 
     var instruction: String {
         switch self {
-        case .pair(_, _, .spoken): return "Use your normal speaking voice. Stop after saying the phrase once."
-        case .pair: return "Shape the words with your lips and jaw without voicing them."
+        case .phrase: return "用嘴唇和下巴做出字形，不要發出聲音。"
         case let .control(index): return Dataset.trainingControls[index].instruction
-        case .practice: return "Silently mouth one of your trained phrases once."
+        case .practice: return "無聲默念一句已訓練的句子。"
         case let .evaluation(_, _, trial):
-            return trial.control?.instruction ?? "Silently mouth the displayed phrase once."
-        case .dictation:
-            return "Silently mouth one of your trained phrases, then press \(GlobalHotKey.label) again to insert it into the frontmost app."
+            return trial.control?.instruction ?? "無聲默念畫面上的句子一次。"
+        case .dictation: return "無聲默念一句已訓練的句子，再按一次 \(GlobalHotKey.label) 把它貼到最前面的 App。"
         }
     }
 }
@@ -60,8 +50,6 @@ private struct Capture {
     let prompt: Prompt
     let startedAt: Date
     let startedAtUptime: Double
-    let audioStartedAtUptime: Double?
-    let recorder: AVAudioRecorder?
     var samples: [MotionSample] = []
 }
 
@@ -69,19 +57,14 @@ private struct Capture {
 final class Session: ObservableObject {
     @Published private(set) var dataset = Dataset()
     @Published private(set) var motion: MotionState = .checking
-    @Published private(set) var whistleStatus = "Checking local Whistle…"
-    @Published private(set) var whistleReady = false
     @Published private(set) var model: ModelBundle?
     @Published private(set) var evaluationModel: ModelBundle?
     @Published private(set) var loadingError: String?
     @Published private(set) var message: String?
     @Published private(set) var recordingAt: Date?
     @Published private(set) var isTraining = false
-    @Published private(set) var isRequestingMic = false
     @Published private(set) var practiceResult: Prediction?
-    @Published private(set) var transcribing = Set<UUID>()
-    @Published private(set) var selectedPair: PairSlot?
-    @Published private(set) var pairKind: TakeKind = .spoken
+    @Published private(set) var selectedSlot: Slot?
     @Published private(set) var selectedControl: Int?
     @Published var section: Section = .collect
 
@@ -89,7 +72,6 @@ final class Session: ObservableObject {
     private let feed = MotionFeed()
     private var capture: Capture?
     private var autoStop: Timer?
-    private var runtime: WhistleRuntime?
     private var hotKey: GlobalHotKey?
     private var activity: NSObjectProtocol?
 
@@ -103,7 +85,7 @@ final class Session: ObservableObject {
             }
             moveToNextCollection()
         } catch {
-            loadingError = "Could not open the local dataset. \(error.localizedDescription)"
+            loadingError = "無法開啟本機資料集。\(error.localizedDescription)"
         }
     }
 
@@ -112,8 +94,8 @@ final class Session: ObservableObject {
             guard let self else { return }
             self.motion = state
             if state.rate == nil, self.capture != nil {
-                if self.isDictating { NSSound.beep() }
-                self.cancelRecording("The AirPods stream stopped. Reconnect them and redo this take.")
+                if self.isDictating { NSApp.requestUserAttention(.informationalRequest) }
+                self.cancelRecording("AirPods 動作串流中斷。請重新連線後重錄這一次。")
             }
         }
         feed.onSample = { [weak self] sample in self?.capture?.samples.append(sample) }
@@ -130,61 +112,37 @@ final class Session: ObservableObject {
                 message = error.localizedDescription
             }
         }
-        if runtime == nil { checkWhistle() }
-        if currentModel?.usesLegacyClassifier == true { train() }
+        // A model saved by an older version, or before the latest takes, is retrained from the stored takes.
+        if dataset.modelID != nil && currentModel == nil { train() }
     }
 
     func retryMotion() { feed.retry() }
 
     func displayMotion() -> [MotionSample] { feed.displaySamples() }
 
-    func checkWhistle() {
-        whistleStatus = "Checking local Whistle…"
-        do {
-            let local = try WhistleRuntime.installed()
-            Task {
-                do {
-                    try await Task.detached(priority: .userInitiated) { try local.check() }.value
-                    runtime = local
-                    whistleReady = true
-                    whistleStatus = "Whistle ready · local"
-                    for take in dataset.takes where take.kind == .spoken && take.supersededBy == nil &&
-                        take.transcript == nil && take.transcriptionError == nil {
-                        transcribe(take.id)
-                    }
-                } catch {
-                    whistleReady = false
-                    whistleStatus = error.localizedDescription
-                }
-            }
-        } catch {
-            whistleReady = false
-            whistleStatus = error.localizedDescription
-        }
-    }
-
-    var activeEvaluation: Evaluation? { dataset.evaluations.last(where: { !$0.finished }) }
+    // Only the latest round can be active; an older unfinished round stays abandoned.
+    var activeEvaluation: Evaluation? { dataset.evaluations.last.flatMap { $0.finished ? nil : $0 } }
     var latestEvaluation: Evaluation? { dataset.evaluations.last }
     var currentModel: ModelBundle? {
         guard let model, model.trainingIDs == dataset.trainingTakes.map(\.id) else { return nil }
         return model
     }
     var canEvaluate: Bool { currentModel?.phrases.count == dataset.phrases.count }
-    var isBusy: Bool { recordingAt != nil || isTraining || isRequestingMic }
+    var isBusy: Bool { recordingAt != nil || isTraining }
     var isDictating: Bool {
         if case .dictation? = capture?.prompt { return true }
         return false
     }
-    var pairedCount: Int { dataset.phrases.reduce(0) { $0 + dataset.pairCount(for: $1.id) } }
+    var takeCount: Int { dataset.phrases.reduce(0) { $0 + dataset.takeCount(for: $1.id) } }
     var controlCount: Int { Dataset.trainingControls.indices.filter { dataset.trainingControl($0) != nil }.count }
-    var trainedPhraseCount: Int { dataset.phrases.filter { dataset.pairCount(for: $0.id) > 0 }.count }
+    var trainedPhraseCount: Int { dataset.phrases.filter { dataset.takeCount(for: $0.id) > 0 }.count }
     var canTrain: Bool { trainedPhraseCount >= 2 && !isBusy && loadingError == nil }
 
     var prompt: Prompt? {
         switch section {
         case .collect:
-            if let selectedPair, let phrase = dataset.phrases.first(where: { $0.id == selectedPair.phraseID }) {
-                return .pair(phrase, selectedPair, pairKind)
+            if let selectedSlot, let phrase = dataset.phrases.first(where: { $0.id == selectedSlot.phraseID }) {
+                return .phrase(phrase, selectedSlot)
             }
             if let selectedControl { return .control(selectedControl) }
             return nil
@@ -200,144 +158,81 @@ final class Session: ObservableObject {
 
     var canRecord: Bool {
         if recordingAt != nil { return true }
-        guard let prompt, !isBusy, loadingError == nil, motion.rate != nil else { return false }
-        return !prompt.usesMicrophone || whistleReady
-    }
-
-    var displayedSpoken: Take? {
-        if let selectedPair, let take = dataset.take(in: selectedPair, kind: .spoken) { return take }
-        return dataset.takes.last { $0.kind == .spoken && $0.supersededBy == nil }
-    }
-
-    var lastCompletedPair: PairSlot? {
-        for take in dataset.takes.reversed() where take.kind == .silent && take.supersededBy == nil {
-            if let phraseID = take.phraseID, let index = take.pairIndex,
-               dataset.phrases.contains(where: { $0.id == phraseID }) {
-                return PairSlot(phraseID: phraseID, index: index)
-            }
-        }
-        return nil
+        return prompt != nil && !isBusy && loadingError == nil && motion.rate != nil
     }
 
     func selectPhrase(_ phraseID: UUID) {
-        let index = (1...Dataset.pairGoal).first {
-            !dataset.complete(PairSlot(phraseID: phraseID, index: $0))
+        let index = (1...Dataset.takeGoal).first {
+            dataset.take(in: Slot(phraseID: phraseID, index: $0)) == nil
         } ?? 1
-        selectPair(PairSlot(phraseID: phraseID, index: index))
+        selectSlot(Slot(phraseID: phraseID, index: index))
     }
 
-    func selectPair(_ slot: PairSlot) {
+    func selectSlot(_ slot: Slot) {
         guard !isBusy else { return }
         selectedControl = nil
-        selectedPair = slot
-        pairKind = dataset.take(in: slot, kind: .spoken) == nil ? .spoken : .silent
+        selectedSlot = slot
         message = nil
-    }
-
-    func armRedo(_ kind: TakeKind) {
-        guard !isBusy, let selectedPair, dataset.take(in: selectedPair, kind: kind) != nil else { return }
-        pairKind = kind
-        message = "Press Space to replace this \(kind.rawValue) take."
     }
 
     func selectControl(_ index: Int) {
         guard !isBusy else { return }
-        selectedPair = nil
+        selectedSlot = nil
         selectedControl = index
         message = nil
     }
 
     func moveToNextCollection() {
-        if let slot = dataset.nextPair { selectPair(slot) }
+        if let slot = dataset.nextSlot { selectSlot(slot) }
         else if let index = dataset.nextControl { selectControl(index) }
-        else { selectedPair = nil; selectedControl = nil }
+        else { selectedSlot = nil; selectedControl = nil }
     }
 
-    func savePhrases(_ inputs: [String]) throws {
-        guard !isBusy else { throw PrototypeError.message("Stop the current take, then save.") }
-        let texts = inputs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let keys = texts.map { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current) }
-        guard texts.count == Dataset.defaultPhrases.count, texts.allSatisfy({ !$0.isEmpty && $0.count <= 80 }),
-              Set(keys).count == texts.count else {
-            throw PrototypeError.message("Enter six distinct phrases of 1–80 characters.")
-        }
-        var updated = dataset
-        updated.phrases = zip(dataset.phrases, texts).map { previous, text in
-            previous.text == text ? previous : Phrase(text: text)
-        }
-        try commit(updated)
+    func savePhrases(_ drafts: [Phrase]) throws {
+        guard !isBusy else { throw PrototypeError.message("請先結束目前的錄製再儲存。") }
+        try commit(dataset.revisingPhrases(drafts))
         moveToNextCollection()
     }
 
     func toggleRecording() {
         if capture != nil { finishRecording(); return }
         guard let prompt, canRecord else { return }
-        message = nil
-        if prompt.usesMicrophone {
-            switch AVCaptureDevice.authorizationStatus(for: .audio) {
-            case .authorized: beginRecording(prompt)
-            case .notDetermined:
-                isRequestingMic = true
-                Task {
-                    let allowed = await AVCaptureDevice.requestAccess(for: .audio)
-                    isRequestingMic = false
-                    guard allowed else {
-                        message = Self.microphonePermissionMessage
-                        return
-                    }
-                    guard motion.rate != nil else { return }
-                    message = "Microphone allowed. Press Space when you’re ready."
-                }
-            default: message = Self.microphonePermissionMessage
-            }
-        } else {
-            beginRecording(prompt)
-        }
+        begin(prompt)
     }
 
     func toggleDictation() {
         if capture != nil {
-            if isDictating { finishRecording() } else { NSSound.beep() }
+            if isDictating { finishRecording() }
             return
         }
         if let reason = dictationBlocker() {
-            NSSound.beep()
             message = reason
+            NSApp.requestUserAttention(.informationalRequest)
             return
         }
         section = .practice
-        message = nil
-        NSSound(named: "Tink")?.play()
-        beginRecording(.dictation)
+        begin(.dictation)
+        // The app never plays sounds, so the Dock badge is the cue that a hotkey take is running.
+        NSApp.dockTile.badgeLabel = "●"
     }
 
     private func dictationBlocker() -> String? {
-        if loadingError != nil { return "Dictation needs the local dataset, which could not be opened." }
-        if isBusy { return "Wait for training or the microphone prompt to finish, then dictate." }
-        if currentModel == nil { return "Train a model before dictating." }
-        if motion.rate == nil { return "Dictation starts once AirPods motion is streaming." }
+        if loadingError != nil { return "無法開啟本機資料集，不能聽寫。" }
+        if isTraining { return "訓練完成後再聽寫。" }
+        if currentModel == nil { return "請先訓練模型再聽寫。" }
+        if motion.rate == nil { return "AirPods 動作開始串流後才能聽寫。" }
         if !TextInserter.ensureTrusted() { return TextInserter.permissionMessage }
         return nil
     }
 
-    private static let microphonePermissionMessage = "Allow Silent Dictation in System Settings → Privacy & Security → Microphone."
-
-    private func beginRecording(_ prompt: Prompt) {
-        let id = UUID()
+    private func begin(_ prompt: Prompt) {
+        message = nil
         let startedAt = Date()
-        let uptime = ProcessInfo.processInfo.systemUptime
-        do {
-            let recorder = try prompt.usesMicrophone ? startMicrophone(at: store.audioURL(id)) : nil
-            let audioStart = recorder.map { _ in ProcessInfo.processInfo.systemUptime }
-            capture = Capture(id: id, prompt: prompt, startedAt: startedAt, startedAtUptime: uptime,
-                              audioStartedAtUptime: audioStart, recorder: recorder)
-            recordingAt = startedAt
-            autoStop = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
-                Task { @MainActor in self?.finishRecording() }
-            }
-        } catch {
-            store.removeUncommittedFiles(id)
-            message = error.localizedDescription
+        capture = Capture(id: UUID(), prompt: prompt, startedAt: startedAt,
+                          startedAtUptime: ProcessInfo.processInfo.systemUptime)
+        recordingAt = startedAt
+        autoStop = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.finishRecording() }
         }
     }
 
@@ -347,11 +242,11 @@ final class Session: ObservableObject {
         recordingAt = nil
         autoStop?.invalidate()
         autoStop = nil
-        previous?.recorder?.stop()
+        NSApp.dockTile.badgeLabel = nil
         return previous
     }
 
-    func cancelRecording(_ reason: String = "Take canceled. Press Space when you’re ready to try again.") {
+    func cancelRecording(_ reason: String = "已取消這一次錄製。準備好後按空白鍵重試。") {
         guard let recording = endRecording() else { return }
         store.removeUncommittedFiles(recording.id)
         message = reason
@@ -361,18 +256,16 @@ final class Session: ObservableObject {
         let stopUptime = ProcessInfo.processInfo.systemUptime
         guard let recording = endRecording() else { return }
         guard let hz = MotionSample.rate(recording.samples), let trace = Trace(recording.samples) else {
-            if case .dictation = recording.prompt { NSSound.beep() }
-            store.removeUncommittedFiles(recording.id)
-            message = "Too little continuous motion data. Keep recording for at least half a second and try again."
+            if case .dictation = recording.prompt { NSApp.requestUserAttention(.informationalRequest) }
+            message = "連續動作資料太少。請至少錄半秒後再試一次。"
             return
         }
         do {
-            if recording.prompt.usesMicrophone { try ensureAudioRecorded(at: store.audioURL(recording.id)) }
             let take = makeTake(recording, stopUptime: stopUptime, hz: hz)
             try store.writeMotion(recording.samples, id: take.id)
             try save(take, trace: trace, prompt: recording.prompt)
         } catch {
-            if case .dictation = recording.prompt { NSSound.beep() }
+            if case .dictation = recording.prompt { NSApp.requestUserAttention(.informationalRequest) }
             store.removeUncommittedFiles(recording.id)
             message = error.localizedDescription
         }
@@ -381,16 +274,16 @@ final class Session: ObservableObject {
     private func makeTake(_ capture: Capture, stopUptime: Double, hz: Double) -> Take {
         var phrase: Phrase?
         var control: Control?
-        var pairIndex: Int?
+        var slotIndex: Int?
         var controlIndex: Int?
         var evaluationID: UUID?
         var evaluationIndex: Int?
         let kind: TakeKind
         switch capture.prompt {
-        case let .pair(selectedPhrase, slot, pairKind):
-            kind = pairKind
+        case let .phrase(selectedPhrase, slot):
+            kind = .silent
             phrase = selectedPhrase
-            pairIndex = slot.index
+            slotIndex = slot.index
         case let .control(index):
             kind = .trainingControl
             control = Dataset.trainingControls[index]
@@ -405,18 +298,17 @@ final class Session: ObservableObject {
             evaluationIndex = index
         }
         return Take(id: capture.id, kind: kind, phraseID: phrase?.id, label: phrase?.text,
-                    pairIndex: pairIndex, control: control, controlIndex: controlIndex,
+                    slotIndex: slotIndex, control: control, controlIndex: controlIndex,
                     evaluationID: evaluationID, evaluationIndex: evaluationIndex, recordedAt: capture.startedAt,
                     startedAtUptime: capture.startedAtUptime, stoppedAtUptime: stopUptime,
-                    audioStartedAtUptime: capture.audioStartedAtUptime, sampleCount: capture.samples.count,
-                    observedHz: hz)
+                    sampleCount: capture.samples.count, observedHz: hz)
     }
 
     private func save(_ take: Take, trace: Trace, prompt: Prompt) throws {
         var updated = dataset
         switch prompt {
-        case let .pair(_, slot, kind):
-            if let prior = dataset.take(in: slot, kind: kind), let index = updated.takes.firstIndex(where: { $0.id == prior.id }) {
+        case let .phrase(_, slot):
+            if let prior = dataset.take(in: slot), let index = updated.takes.firstIndex(where: { $0.id == prior.id }) {
                 updated.takes[index].supersededBy = take.id
             }
         case let .control(index):
@@ -426,57 +318,27 @@ final class Session: ObservableObject {
         case let .evaluation(id, index, _):
             guard let model = evaluationModel, let position = updated.evaluations.firstIndex(where: { $0.id == id }),
                   updated.evaluations[position].results.count == index else {
-                throw PrototypeError.message("The evaluation could not find its model and prompt.")
+                throw PrototypeError.message("評估找不到對應的模型與題目。")
             }
-            updated.evaluations[position].results.append(TrialResult(takeID: take.id,
-                spoken: model.predict(trace, combined: false), combined: model.predict(trace, combined: true)))
+            updated.evaluations[position].results.append(TrialResult(takeID: take.id, prediction: model.predict(trace)))
         case .practice, .dictation: break
         }
         updated.takes.append(take)
         try commit(updated)
 
         switch prompt {
-        case let .pair(_, slot, kind):
-            if kind == .spoken { transcribe(take.id) }
-            if dataset.complete(slot) { moveToNextCollection() }
-            else { pairKind = .silent }
-        case .control:
-            moveToNextCollection()
-        case .practice:
-            practiceResult = currentModel?.predict(trace, combined: true) ?? .unsure
+        case .phrase, .control: moveToNextCollection()
+        case .practice: practiceResult = currentModel?.predict(trace) ?? .unsure
         case .dictation:
-            let result = currentModel?.predict(trace, combined: true) ?? .unsure
+            let result = currentModel?.predict(trace) ?? .unsure
             practiceResult = result
             if let text = result.insertableText {
                 if !NSApp.isActive { TextInserter.insert(text) }
             } else {
-                NSSound.beep()
-                message = result.phraseID == nil ? "Not inserted · Unsure" : "Not inserted · Best guess: \(result.text)"
+                message = result.phraseID == nil ? "未貼上 · 不確定" : "未貼上 · 最可能是「\(result.text)」"
+                NSApp.requestUserAttention(.informationalRequest)
             }
-        case .evaluation:
-            break
-        }
-    }
-
-    private func transcribe(_ id: UUID) {
-        guard let runtime, !transcribing.contains(id) else { return }
-        transcribing.insert(id)
-        let audio = store.audioURL(id)
-        Task {
-            defer { transcribing.remove(id) }
-            let result = await Task.detached(priority: .userInitiated) {
-                Result { try runtime.transcribe(audio) }
-            }.value
-            guard let index = dataset.takes.firstIndex(where: { $0.id == id }) else { return }
-            var updated = dataset
-            switch result {
-            case let .success(text):
-                updated.takes[index].transcript = text
-                updated.takes[index].transcriptionError = nil
-            case let .failure(error): updated.takes[index].transcriptionError = error.localizedDescription
-            }
-            do { try commit(updated) }
-            catch { message = "Could not save the transcript. \(error.localizedDescription)" }
+        case .evaluation: break
         }
     }
 
@@ -499,28 +361,27 @@ final class Session: ObservableObject {
                 updated.modelID = trained.id
                 try commit(updated)
                 model = trained
-                message = "Trained both models on \(trained.phrases.count) phrases."
+                message = "已用 \(trained.phrases.count) 句訓練模型。"
             } catch {
-                message = "Training failed. \(error.localizedDescription)"
+                message = "訓練失敗。\(error.localizedDescription)"
             }
         }
     }
 
+    /// A round whose saved model cannot be opened can be abandoned.
+    var canBeginEvaluation: Bool { canEvaluate && !isBusy && (activeEvaluation == nil || evaluationModel == nil) }
+
     func beginEvaluation() {
-        guard !isBusy, activeEvaluation == nil, canEvaluate, let currentModel else { return }
-        var trials = dataset.phrases.flatMap { phrase in
-            Array(repeating: Trial(phrase: phrase, control: nil), count: 2)
-        }
-        trials += Dataset.trainingControls.map { Trial(phrase: nil, control: $0) }
+        guard canBeginEvaluation, let currentModel else { return }
         var updated = dataset
-        updated.evaluations.append(Evaluation(modelID: currentModel.id, trials: trials.shuffled()))
+        updated.evaluations.append(Evaluation(modelID: currentModel.id, trials: dataset.evaluationTrials()))
         do {
             try commit(updated)
             evaluationModel = currentModel
             section = .evaluate
             message = nil
         } catch {
-            message = "Could not start evaluation. \(error.localizedDescription)"
+            message = "無法開始評估。\(error.localizedDescription)"
         }
     }
 

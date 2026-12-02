@@ -78,8 +78,9 @@ struct WorkspaceView: View {
             if !event.isARepeat && session.canRecord { session.toggleRecording() }
             return nil
         }
-        if event.keyCode == 53 && session.recordingAt != nil {
-            session.cancelRecording()
+        // Esc is always consumed so AppKit never beeps.
+        if event.keyCode == 53 {
+            if session.recordingAt != nil { session.cancelRecording() }
             return nil
         }
         return event
@@ -95,7 +96,7 @@ struct WorkspaceView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Silent Dictation").font(.system(size: 20, weight: .semibold))
-                Text("AirPods motion lab").font(.caption).foregroundStyle(.secondary)
+                Text("AirPods 動作實驗室").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 4) {
@@ -109,8 +110,8 @@ struct WorkspaceView: View {
             Button { session.retryMotion() } label: {
                 Image(systemName: "arrow.clockwise")
             }
-            .help("Retry AirPods motion")
-            .accessibilityLabel("Retry AirPods motion")
+            .help("重新連接 AirPods 動作")
+            .accessibilityLabel("重新連接 AirPods 動作")
             .disabled(session.isBusy)
             Button {
                 showLiveMotionSidebar.toggle()
@@ -118,8 +119,8 @@ struct WorkspaceView: View {
                 Image(systemName: "sidebar.right")
                     .foregroundStyle(showLiveMotionSidebar ? mint : Color.primary)
             }
-            .help(showLiveMotionSidebar ? "Hide live motion" : "Show live motion")
-            .accessibilityLabel(showLiveMotionSidebar ? "Hide live motion" : "Show live motion")
+            .help(showLiveMotionSidebar ? "隱藏即時動作" : "顯示即時動作")
+            .accessibilityLabel(showLiveMotionSidebar ? "隱藏即時動作" : "顯示即時動作")
         }
         .padding(.horizontal, 22).padding(.vertical, 15)
     }
@@ -144,40 +145,44 @@ struct WorkspaceView: View {
             }
             Divider().padding(.vertical, 9)
             HStack {
-                Text("Phrases").font(.subheadline.weight(.semibold))
+                Text("句子 \(session.dataset.phrases.count)").font(.subheadline.weight(.semibold))
                 Spacer()
-                Button("Edit") { editing = true }
+                Button("編輯") { editing = true }
                     .buttonStyle(.link)
                     .disabled(session.isBusy || session.loadingError != nil)
             }
             .padding(.horizontal, 9)
-            ForEach(session.dataset.phrases) { phrase in
-                Button {
-                    session.section = .collect
-                    session.selectPhrase(phrase.id)
-                } label: {
-                    HStack {
-                        Text(phrase.text).lineLimit(1)
-                        Spacer(minLength: 5)
-                        Text("\(session.dataset.pairCount(for: phrase.id))/\(Dataset.pairGoal)")
-                            .monospacedDigit().foregroundStyle(.secondary)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(session.dataset.phrases) { phrase in
+                        Button {
+                            session.section = .collect
+                            session.selectPhrase(phrase.id)
+                        } label: {
+                            HStack {
+                                Text(phrase.text).lineLimit(1)
+                                Spacer(minLength: 5)
+                                Text("\(session.dataset.takeCount(for: phrase.id))/\(Dataset.takeGoal)")
+                                    .monospacedDigit().foregroundStyle(.secondary)
+                            }
+                            .font(.callout)
+                            .padding(.horizontal, 9).padding(.vertical, 7)
+                            .background(session.section == .collect && session.selectedSlot?.phraseID == phrase.id
+                                        ? panel : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(session.isBusy || session.loadingError != nil)
+                        .accessibilityLabel("\(phrase.text)，已錄 \(session.dataset.takeCount(for: phrase.id)) 次，共 \(Dataset.takeGoal) 次")
                     }
-                    .font(.callout)
-                    .padding(.horizontal, 9).padding(.vertical, 7)
-                    .background(session.section == .collect && session.selectedPair?.phraseID == phrase.id
-                                ? panel : .clear, in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .disabled(session.isBusy || session.loadingError != nil)
-                .accessibilityLabel("\(phrase.text), \(session.dataset.pairCount(for: phrase.id)) of 5 pairs")
             }
             Button {
                 session.section = .collect
                 session.selectControl(session.dataset.nextControl ?? 0)
             } label: {
                 HStack {
-                    Text("Controls")
+                    Text("對照組")
                     Spacer()
                     Text("\(session.controlCount)/\(Dataset.trainingControls.count)")
                         .monospacedDigit().foregroundStyle(.secondary)
@@ -190,11 +195,10 @@ struct WorkspaceView: View {
             }
             .buttonStyle(.plain)
             .disabled(session.isBusy || session.loadingError != nil)
-            Spacer()
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([session.store.folder])
             } label: {
-                Label("Local recordings", systemImage: "folder")
+                Label("本機錄製檔", systemImage: "folder")
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 9)
             }
@@ -214,26 +218,19 @@ struct WorkspaceView: View {
 
     private var collection: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Collect pairs").font(.title2.weight(.semibold))
-                    Text("\(session.pairedCount) of \(session.dataset.phrases.count * Dataset.pairGoal) pairs · \(session.controlCount) of \(Dataset.trainingControls.count) controls")
-                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                }
-                Spacer()
-                if let last = session.lastCompletedPair, last != session.selectedPair {
-                    Button("Review last pair") { session.selectPair(last) }
-                        .disabled(session.isBusy)
-                }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("收集無聲錄製").font(.title2.weight(.semibold))
+                Text("已錄 \(session.takeCount) / \(session.dataset.phrases.count * Dataset.takeGoal) 次 · 對照組 \(session.controlCount) / \(Dataset.trainingControls.count)")
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
             }
 
             if let prompt = session.prompt {
                 VStack(alignment: .leading, spacing: 12) {
                     promptCard(prompt)
-                    if let selectedPair = session.selectedPair {
-                        pairControls(selectedPair)
+                    if let selectedSlot = session.selectedSlot {
+                        slotPicker(selectedSlot)
                     } else if let selectedControl = session.selectedControl {
-                        Picker("Control", selection: Binding(get: { selectedControl }, set: { session.selectControl($0) })) {
+                        Picker("對照組", selection: Binding(get: { selectedControl }, set: { session.selectControl($0) })) {
                             ForEach(Dataset.trainingControls.indices, id: \.self) { index in
                                 Text("\(index + 1). \(Dataset.trainingControls[index].title)").tag(index)
                             }
@@ -243,69 +240,42 @@ struct WorkspaceView: View {
                     }
                 }
             } else {
-                emptyCard("Collection complete", "Train the motion models, or select a phrase to review its takes.")
-            }
-
-            if let spoken = session.displayedSpoken {
-                transcriptCard(spoken)
+                emptyCard("收集完成", "按「訓練」建立動作模型，或選一句檢視它的錄製。")
             }
         }
     }
 
-    private func pairControls(_ slot: PairSlot) -> some View {
+    private func slotPicker(_ slot: Slot) -> some View {
         HStack(spacing: 9) {
-            Picker("Pair", selection: Binding(get: { slot.index }, set: {
-                session.selectPair(PairSlot(phraseID: slot.phraseID, index: $0))
+            Picker("第幾次", selection: Binding(get: { slot.index }, set: {
+                session.selectSlot(Slot(phraseID: slot.phraseID, index: $0))
             })) {
-                ForEach(1...Dataset.pairGoal, id: \.self) { index in
-                    let complete = session.dataset.complete(PairSlot(phraseID: slot.phraseID, index: index))
-                    Text(complete ? "\(index) ✓" : "\(index)").tag(index)
+                ForEach(1...Dataset.takeGoal, id: \.self) { index in
+                    let recorded = session.dataset.take(in: Slot(phraseID: slot.phraseID, index: index)) != nil
+                    Text(recorded ? "\(index) ✓" : "\(index)").tag(index)
                 }
             }
-            .frame(maxWidth: 116)
-            Spacer()
-            Button("Redo spoken") { session.armRedo(.spoken) }
-                .keyboardShortcut("1", modifiers: [.command, .shift])
-                .disabled(session.dataset.take(in: slot, kind: .spoken) == nil)
-            Button("Redo silent") { session.armRedo(.silent) }
-                .keyboardShortcut("2", modifiers: [.command, .shift])
-                .disabled(session.dataset.take(in: slot, kind: .silent) == nil)
+            .frame(maxWidth: 150)
+            if session.dataset.take(in: slot) != nil {
+                Text("再錄一次會取代這一筆。").font(.callout).foregroundStyle(.secondary)
+            }
         }
         .disabled(session.isBusy)
-    }
-
-    private func transcriptCard(_ take: Take) -> some View {
-        let transcript = take.transcript
-        let normalized: (String) -> [String] = { value in
-            value.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        }
-        let mismatch = transcript.map { normalized($0) != normalized(take.label ?? "") } ?? false
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("Whistle transcript").font(.subheadline.weight(.semibold))
-            Text(take.transcriptionError ?? transcript.flatMap { $0.isEmpty ? nil : $0 }
-                 ?? (transcript == "" ? "No speech recognized" : "Transcribing locally…"))
-                .font(.callout)
-                .foregroundStyle(mismatch || take.transcriptionError != nil ? Color.orange : Color.primary)
-                .textSelection(.enabled)
-            Text(mismatch ? "Check this take · Expected “\(take.label ?? "")”" : "Spoken label · \(take.label ?? "")")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .card()
     }
 
     private func promptCard(_ prompt: Prompt) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(prompt.modeTitle, systemImage: prompt.usesMicrophone ? "mic" : "waveform.path")
+                Label(prompt.modeTitle, systemImage: "waveform.path")
                     .font(.caption.weight(.semibold))
                     .tracking(1.1)
                     .foregroundStyle(mint)
                 Spacer()
                 if session.recordingAt != nil {
-                    Label("Recording", systemImage: "record.circle")
+                    Label("錄製中", systemImage: "record.circle")
                         .font(.caption.weight(.semibold)).foregroundStyle(.red)
-                } else if let slot = session.selectedPair, session.section == .collect {
-                    Text("PAIR \(slot.index) OF \(Dataset.pairGoal)")
+                } else if let slot = session.selectedSlot, session.section == .collect {
+                    Text("第 \(slot.index) / \(Dataset.takeGoal) 次")
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
@@ -315,7 +285,7 @@ struct WorkspaceView: View {
                 .accessibilityAddTraits(.isHeader)
             Text(prompt.instruction).font(.callout).foregroundStyle(.secondary)
             if session.motion.rate == nil {
-                Text("Recording opens when AirPods motion is streaming.")
+                Text("AirPods 動作開始串流後才能錄製。")
                     .font(.caption).foregroundStyle(.orange)
             }
         }
@@ -324,63 +294,70 @@ struct WorkspaceView: View {
 
     private var practice: some View {
         VStack(alignment: .leading, spacing: 17) {
-            Text("Try a silent phrase").font(.title2.weight(.semibold))
+            Text("試試無聲默念").font(.title2.weight(.semibold))
             if let prompt = session.prompt {
                 promptCard(prompt)
                 if let result = session.practiceResult {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text(result.tentative == true ? "Best guess" : "Prediction")
-                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        Text(result.text).font(.title.weight(.semibold))
-                            .foregroundStyle(result.phraseID == nil || result.tentative == true ? Color.orange : mint)
-                        if let alternative = result.alternative {
-                            Text("Also possible · \(alternative)")
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                    .card()
+                    candidateBar(result)
                 }
                 if let model = session.currentModel {
-                    Text("Trained phrases · " + model.phrases.map(\.text).joined(separator: " · "))
+                    Text("已訓練的句子 · " + model.phrases.map(\.text).joined(separator: " · "))
                         .font(.callout).foregroundStyle(.secondary)
                 }
-                Text("Press \(GlobalHotKey.label) in any app to dictate a trained phrase into the frontmost app.")
+                Text("在任何 App 按 \(GlobalHotKey.label)，就能把已訓練的句子貼到最前面的 App。")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                emptyCard("Train a model first", "Finish a pair for at least two phrases, then choose Train.")
+                emptyCard("請先訓練模型", "至少兩句各錄一次，再按「訓練」。")
             }
         }
     }
 
+    private func candidateBar(_ result: Prediction) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(result.phraseID == nil ? "無法判斷" : result.tentative ? "最佳猜測" : "辨識結果")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if result.candidates.isEmpty {
+                Text(result.text).font(.title.weight(.semibold)).foregroundStyle(Color.orange)
+            }
+            ForEach(Array(result.candidates.enumerated()), id: \.offset) { rank, phrase in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text("\(rank + 1)").foregroundStyle(.secondary).monospacedDigit()
+                    Text(phrase.text)
+                        .foregroundStyle(rank > 0 ? Color.primary : result.tentative ? Color.orange : mint)
+                }
+                .font(rank == 0 ? .title.weight(.semibold) : .title3)
+            }
+        }
+        .card()
+    }
+
     private var evaluation: some View {
         VStack(alignment: .leading, spacing: 17) {
-            Text("Evaluate on fresh takes").font(.title2.weight(.semibold))
-            if let evaluation = session.activeEvaluation {
-                if let prompt = session.prompt {
-                    Text("Trial \(evaluation.results.count + 1) of \(evaluation.trials.count)")
-                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                    ProgressView(value: Double(evaluation.results.count), total: Double(evaluation.trials.count))
-                        .accessibilityLabel("Evaluation progress")
-                    promptCard(prompt)
-                    Text("Predictions appear after the round.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    emptyCard("Evaluation model unavailable", "The saved model file for this round could not be opened.")
-                }
+            Text("用新的錄製評估").font(.title2.weight(.semibold))
+            if let evaluation = session.activeEvaluation, let prompt = session.prompt {
+                Text("第 \(evaluation.results.count + 1) / \(evaluation.trials.count) 題")
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                ProgressView(value: Double(evaluation.results.count), total: Double(evaluation.trials.count))
+                    .accessibilityLabel("評估進度")
+                promptCard(prompt)
+                Text("整輪結束後才會顯示結果。")
+                    .font(.caption).foregroundStyle(.secondary)
             } else {
-                if let evaluation = session.latestEvaluation, evaluation.finished {
+                if session.activeEvaluation != nil {
+                    emptyCard("無法開啟這一輪的模型", "這一輪的模型檔已無法開啟，可以開始新的一輪。")
+                } else if let evaluation = session.latestEvaluation, evaluation.finished {
                     EvaluationReport(evaluation: evaluation)
                 } else {
-                    emptyCard("Spoken only vs. spoken + silent",
-                              "Record two fresh silent takes per phrase and four motion controls in shuffled order. Both models use the same test recordings.")
+                    emptyCard("用新的錄製測準確度",
+                              "每句無聲默念一次（\(Dataset.shortList) 句以內各兩次），再加 \(Dataset.trainingControls.count) 個動作對照組，順序隨機。")
                 }
-                Button(session.latestEvaluation == nil ? "Start shuffled round" : "Start another round") {
+                Button(session.latestEvaluation == nil ? "開始隨機評估" : "再評估一輪") {
                     session.beginEvaluation()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!session.canEvaluate || session.isBusy)
+                .disabled(!session.canBeginEvaluation)
                 if !session.canEvaluate {
-                    Text("Finish at least one pair for all six phrases and train to unlock evaluation.")
+                    Text("每句至少錄一次並完成訓練後，才能開始評估。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -401,11 +378,11 @@ struct WorkspaceView: View {
                 session.toggleRecording()
             } label: {
                 HStack(spacing: 9) {
-                    Text("Space")
+                    Text("空白鍵")
                         .font(.system(.caption, design: .monospaced).weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 3)
                         .background(.black.opacity(0.13), in: RoundedRectangle(cornerRadius: 4))
-                    Text(session.recordingAt == nil ? "Start recording" : "Stop recording")
+                    Text(session.recordingAt == nil ? "開始錄製" : "停止錄製")
                         .fontWeight(.semibold)
                 }
                 .padding(4)
@@ -414,32 +391,27 @@ struct WorkspaceView: View {
             .tint(session.recordingAt == nil ? mint : .red)
             .foregroundStyle(Color.black)
             .disabled(!session.canRecord)
-            .accessibilityLabel(session.recordingAt == nil ? "Start recording (Space)" : "Stop recording (Space)")
+            .accessibilityLabel(session.recordingAt == nil ? "開始錄製（空白鍵）" : "停止錄製（空白鍵）")
 
             if let started = session.recordingAt {
                 TimelineView(.periodic(from: started, by: 0.1)) { tick in
-                    Text(String(format: "%.1f s", max(0, tick.date.timeIntervalSince(started))))
+                    Text(String(format: "%.1f 秒", max(0, tick.date.timeIntervalSince(started))))
                         .monospacedDigit().font(.callout).foregroundStyle(.red)
                 }
-                Text("Esc cancels").font(.caption).foregroundStyle(.secondary)
-            } else if session.isRequestingMic {
-                Text("Waiting for microphone access…").font(.caption).foregroundStyle(.secondary)
+                Text("Esc 取消").font(.caption).foregroundStyle(.secondary)
             } else {
-                Text(session.whistleStatus)
-                    .font(.caption).foregroundStyle(session.whistleReady ? Color.secondary : .orange)
-                    .lineLimit(2)
-                    .help(session.whistleStatus)
+                Text("不開麥克風，只讀取 AirPods 動作").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             Button {
                 session.train()
             } label: {
-                Label(session.isTraining ? "Training…" : "Train", systemImage: "bolt")
+                Label(session.isTraining ? "訓練中…" : "訓練", systemImage: "bolt")
                     .padding(4)
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
             .disabled(!session.canTrain)
-            .help("Train both motion models from the saved pairs and controls")
+            .help("用已存的無聲錄製與對照組訓練動作模型")
         }
         .padding(.horizontal, 22).padding(.vertical, 12)
     }
@@ -449,24 +421,48 @@ struct WorkspaceView: View {
 private struct PhraseEditor: View {
     let session: Session
     @Binding var isPresented: Bool
-    @State private var phrases: [String] = []
+    @State private var drafts: [Phrase] = []
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text("Edit phrases").font(.title2.weight(.semibold))
-            Text("Changing a phrase starts its collection from pair one. Earlier takes stay in the local archive.")
+            Text("編輯句子").font(.title2.weight(.semibold))
+            Text("最多 \(Dataset.phraseLimit) 句，每句最多 \(Dataset.phraseLength) 個字。改過的句子會從第 1 次重新收集，舊錄製仍留在本機。")
                 .font(.callout).foregroundStyle(.secondary)
-            ForEach(phrases.indices, id: \.self) { index in
-                TextField("Phrase \(index + 1)", text: $phrases[index])
+            ScrollView {
+                VStack(spacing: 7) {
+                    ForEach($drafts) { $draft in
+                        HStack {
+                            TextField("句子", text: $draft.text)
+                            Button {
+                                drafts.removeAll { $0.id == draft.id }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("刪除這一句")
+                            .accessibilityLabel("刪除\(draft.text)")
+                            .disabled(drafts.count <= Dataset.phraseMinimum)
+                        }
+                    }
+                }
+                .padding(.trailing, 4)
             }
+            .frame(maxHeight: 360)
+            Button {
+                drafts.append(Phrase(text: ""))
+            } label: {
+                Label("新增句子", systemImage: "plus")
+            }
+            .disabled(drafts.count >= Dataset.phraseLimit)
             if let error { Text(error).font(.callout).foregroundStyle(.orange) }
             HStack {
+                Text("\(drafts.count) / \(Dataset.phraseLimit) 句").foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
-                Button("Cancel") { isPresented = false }.keyboardShortcut(.cancelAction)
-                Button("Save phrases") {
+                Button("取消") { isPresented = false }.keyboardShortcut(.cancelAction)
+                Button("儲存") {
                     do {
-                        try session.savePhrases(phrases)
+                        try session.savePhrases(drafts)
                         isPresented = false
                     } catch {
                         self.error = error.localizedDescription
@@ -476,8 +472,8 @@ private struct PhraseEditor: View {
             }
         }
         .padding(24)
-        .frame(width: 440)
-        .onAppear { phrases = session.dataset.phrases.map(\.text) }
+        .frame(width: 460)
+        .onAppear { drafts = session.dataset.phrases }
     }
 }
 
@@ -486,54 +482,56 @@ private struct EvaluationReport: View {
 
     private struct Score {
         var phraseTotal = 0
-        var phraseCorrect = 0
+        var top1 = 0
+        var top3 = 0
         var controlTotal = 0
         var controlRejected = 0
         var confusions: [String: Int] = [:]
     }
 
-    private func score(_ prediction: KeyPath<TrialResult, Prediction>) -> Score {
+    private var score: Score {
         var tally = Score()
         for (trial, result) in zip(evaluation.trials, evaluation.results) {
-            let guess = result[keyPath: prediction]
+            let guess = result.prediction
             if let phrase = trial.phrase {
                 tally.phraseTotal += 1
-                if guess.phraseID == phrase.id {
-                    tally.phraseCorrect += 1
-                } else {
-                    tally.confusions["\(phrase.text) → \(guess.text)", default: 0] += 1
-                }
+                if guess.phraseID == phrase.id { tally.top1 += 1 }
+                else { tally.confusions["\(phrase.text) → \(guess.text)", default: 0] += 1 }
+                if guess.candidates.contains(where: { $0.id == phrase.id }) { tally.top3 += 1 }
             } else {
                 tally.controlTotal += 1
-                if guess.phraseID == nil {
-                    tally.controlRejected += 1
-                } else {
-                    tally.confusions["\(trial.title) → \(guess.text)", default: 0] += 1
-                }
+                if guess.phraseID == nil { tally.controlRejected += 1 }
+                else { tally.confusions["\(trial.title) → \(guess.text)", default: 0] += 1 }
             }
         }
         return tally
     }
 
     var body: some View {
-        let spoken = score(\.spoken)
-        let combined = score(\.combined)
-        let delta = combined.phraseCorrect - spoken.phraseCorrect
+        let score = score
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .top, spacing: 12) {
-                column("Spoken only", score: spoken)
-                column("Spoken + silent", score: combined)
+                metric("第一名正確", score.top1, score.phraseTotal)
+                metric("前三名內", score.top3, score.phraseTotal)
+                metric("對照組被拒絕", score.controlRejected, score.controlTotal)
             }
-            Text(delta == 0 ? "Both models got the same number of phrases right."
-                 : "Adding silent takes got \(abs(delta)) \(delta > 0 ? "more" : "fewer") \(abs(delta) == 1 ? "phrase" : "phrases") right.")
-                .font(.callout)
-            DisclosureGroup("All \(evaluation.trials.count) trial results") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("混淆").font(.subheadline.weight(.semibold))
+                if score.confusions.isEmpty {
+                    Text("沒有混淆").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(score.confusions.keys.sorted(), id: \.self) { confusion in
+                    Text("\(confusion) · \(score.confusions[confusion, default: 0])").font(.caption)
+                }
+            }
+            .card(padding: 13)
+            DisclosureGroup("全部 \(evaluation.trials.count) 題結果") {
                 ForEach(evaluation.trials.indices, id: \.self) { index in
-                    let trial = evaluation.trials[index]
-                    let result = evaluation.results[index]
+                    let candidates = evaluation.results[index].prediction.candidates
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(trial.title).fontWeight(.medium)
-                        Text("Spoken  \(result.spoken.displayText)    ·    With silent  \(result.combined.displayText)")
+                        Text(evaluation.trials[index].title).fontWeight(.medium)
+                        Text(candidates.isEmpty ? "不確定"
+                             : candidates.enumerated().map { "\($0.offset + 1) \($0.element.text)" }.joined(separator: "   "))
                             .foregroundStyle(.secondary)
                     }
                     .font(.caption)
@@ -545,19 +543,10 @@ private struct EvaluationReport: View {
         }
     }
 
-    private func column(_ title: String, score: Score) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline.weight(.semibold))
-            Text("\(score.phraseCorrect)/\(score.phraseTotal)").font(.system(size: 33, weight: .semibold)).foregroundStyle(mint)
-            Text("Phrases correct").font(.caption).foregroundStyle(.secondary)
-            Text("\(score.controlRejected)/\(score.controlTotal) controls rejected").font(.callout)
-            Divider()
-            if score.confusions.isEmpty {
-                Text("No confusions").font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(score.confusions.keys.sorted(), id: \.self) { confusion in
-                Text("\(confusion) · \(score.confusions[confusion, default: 0])").font(.caption)
-            }
+    private func metric(_ title: String, _ part: Int, _ whole: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(part)/\(whole)").font(.system(size: 33, weight: .semibold)).foregroundStyle(mint)
+            Text(title).font(.callout).foregroundStyle(.secondary)
         }
         .card(padding: 13)
     }

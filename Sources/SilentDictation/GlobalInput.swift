@@ -24,7 +24,7 @@ final class GlobalHotKey {
         }
         guard status == OSStatus(noErr) else {
             throw PrototypeError.message(
-                "Could not register \(Self.label) for dictation (error \(status)). Another app may already use it.")
+                "無法註冊聽寫快捷鍵 \(Self.label)（錯誤 \(status)），可能已被其他 App 使用。")
         }
     }
 
@@ -36,7 +36,7 @@ final class GlobalHotKey {
 
 enum TextInserter {
     static let permissionMessage =
-        "Allow Silent Dictation in System Settings → Privacy & Security → Accessibility, then press \(GlobalHotKey.label) again."
+        "請到「系統設定 → 隱私權與安全性 → 輔助使用」允許 Silent Dictation，再按一次 \(GlobalHotKey.label)。"
 
     static func ensureTrusted() -> Bool {
         if AXIsProcessTrusted() { return true }
