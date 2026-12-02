@@ -66,12 +66,13 @@ final class Session: ObservableObject {
     @Published var section: Section = .collect
 
     let store: DatasetStore
-    private let feed = MotionFeed()
+    private let feed: MotionFeed
     private var capture: Capture?
     private var autoStop: Timer?
 
-    init(store: DatasetStore = DatasetStore()) {
+    init(store: DatasetStore = DatasetStore(), feed: MotionFeed = MotionFeed()) {
         self.store = store
+        self.feed = feed
         do {
             dataset = try store.load()
             if let id = dataset.modelID { model = try? store.readModel(id) }
@@ -82,17 +83,20 @@ final class Session: ObservableObject {
         } catch {
             loadingError = "無法開啟本機資料集。\(error.localizedDescription)"
         }
-    }
-
-    func start() {
-        feed.onState = { [weak self] state in
+        // Registered once: the window calls start() each time it appears.
+        feed.addStateHandler { [weak self] state in
             guard let self else { return }
             self.motion = state
             if state.rate == nil, self.capture != nil {
                 self.cancelRecording("AirPods 動作串流中斷。請重新連線後重錄這一次。")
             }
         }
-        feed.onSample = { [weak self] sample in self?.capture?.samples.append(sample) }
+        feed.addSampleHandler { [weak self] sample in self?.capture?.samples.append(sample) }
+        // The shared feed may already be streaming when the window first opens.
+        motion = feed.state
+    }
+
+    func start() {
         feed.start()
         // A model saved by an older version, or before the latest takes, is retrained from the stored takes.
         if dataset.modelID != nil && currentModel == nil { train() }

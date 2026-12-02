@@ -8,6 +8,7 @@ private let cardBorder = Color.white.opacity(0.10)
 @MainActor
 struct WorkspaceView: View {
     @ObservedObject var session: Session
+    @ObservedObject var collector: VoicedCollector
     @AppStorage("showLiveMotionSidebar") private var showLiveMotionSidebar = true
     @State private var editing = false
     @State private var keyMonitor: Any?
@@ -426,7 +427,7 @@ struct WorkspaceView: View {
                 }
                 Text("Esc 取消").font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("不開麥克風，只讀取 AirPods 動作").font(.caption).foregroundStyle(.secondary)
+                VoicedStatusRow(collector: collector)
             }
             Spacer(minLength: 8)
             Button {
