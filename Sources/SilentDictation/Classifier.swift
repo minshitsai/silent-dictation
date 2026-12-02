@@ -191,7 +191,9 @@ struct MotionClassifier: Codable {
         let accepted = ranked.prefix { $0.value <= maxDistance && $0.value < nearestControl }
         guard let best = accepted.first else { return nil }
         let close = ranked.dropFirst().first.map { $0.value <= best.value * 1.12 + 0.002 } ?? false
-        let order = ridge.map { fused($0, shape: shape, distances: scores) } ?? accepted.map(\.key)
+        // Only phrases that pass the gates are candidates; the ridge only reorders them.
+        let gated = Set(accepted.map(\.key))
+        let order = ridge.map { fused($0, shape: shape, distances: scores).filter(gated.contains) } ?? accepted.map(\.key)
         return Match(ranked: Array(order.prefix(Self.candidateLimit)),
                      tentative: close || best.value > calibration.typicalDistance || order.first != best.key)
     }

@@ -14,8 +14,12 @@ struct PhraseRidge {
     }()
     private static let quantiles = [0.25, 0.5, 0.75]
     private static let alphas = (0..<13).map { pow(10, -1 + 0.5 * Double($0)) }
+    /// Used when a phrase has a single take: leaving it out would leave that phrase with no example.
+    static let defaultAlpha = 100.0
 
     let classes: [UUID]
+    /// The ridge penalty in use.
+    let alpha: Double
     private let dilations: [Int]
     private let biases: [Double]
     private let mean: [Double]
@@ -57,8 +61,9 @@ struct PhraseRidge {
         var gram = [Double](repeating: 0, count: n * n)
         vDSP_mmulD(x, 1, transposed, 1, &gram, 1, vDSP_Length(n), vDSP_Length(n), vDSP_Length(width))
         // Choose the penalty by exact leave-one-out squared error, then keep the primal weights.
-        var best: (error: Double, dual: [Double])?
-        for alpha in Self.alphas {
+        var best: (error: Double, alpha: Double, dual: [Double])?
+        let singleTake = Dictionary(grouping: labels) { $0 }.values.contains { $0.count == 1 }
+        for alpha in singleTake ? [Self.defaultAlpha] : Self.alphas {
             var system = gram
             for i in 0..<n { system[i * n + i] += alpha }
             guard let inverse = Self.inverse(system, n) else { continue }
@@ -73,9 +78,11 @@ struct PhraseRidge {
                     error += pow(residual / (1 - leverage), 2)
                 }
             }
-            if best == nil || error < best!.error { best = (error, dual) }
+            if best == nil || error < best!.error { best = (error, alpha, dual) }
         }
-        guard let dual = best?.dual else { return nil }
+        guard let best else { return nil }
+        alpha = best.alpha
+        let dual = best.dual
         var weights = [Double](repeating: 0, count: width * count)
         vDSP_mmulD(transposed, 1, dual, 1, &weights, 1, vDSP_Length(width), vDSP_Length(count), vDSP_Length(n))
         self.weights = weights

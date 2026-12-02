@@ -63,7 +63,7 @@ struct PrototypeTests {
         #expect(model.predict(nil).candidates.isEmpty)
     }
 
-    @Test func acceptedTakeListsOtherPhrasesBehindTheBestMatch() throws {
+    @Test func candidatesOutsideTheMatchGatesAreDropped() throws {
         let near = UUID()
         let far = UUID()
         var examples: [Example] = []
@@ -73,9 +73,8 @@ struct PrototypeTests {
         }
         let classifier = MotionClassifier(examples)
         let query = try #require(Trace(motion(0, duration: 1.6, warp: 1.1)))
-        // The gates decide whether a take is accepted; once it is, every phrase is ranked as a fallback candidate.
         #expect(query.shape.distance(to: examples[1].trace.shape) > classifier.maxDistance)
-        #expect(classifier.match(query)?.ranked == [near, far])
+        #expect(classifier.match(query)?.ranked == [near])
     }
 
     @Test func oneRestlessIdleTakeDoesNotRemoveTheIdleGate() throws {
@@ -134,6 +133,21 @@ struct PrototypeTests {
             #expect(ridge.classes[scores.indices.max { scores[$0] < scores[$1] }!] == label)
         }
         #expect(PhraseRidge(shapes: Array(shapes.prefix(3)), labels: Array(trainingLabels.prefix(3))) == nil)
+    }
+
+    @Test func phraseRidgeWithOneTakePerPhraseUsesTheDefaultPenalty() throws {
+        let labels = [UUID(), UUID(), UUID()]
+        let shapes = try labels.indices.map { try #require(Trace(motion($0, duration: 1.5))).shape }
+        let ridge = try #require(PhraseRidge(shapes: shapes, labels: labels))
+        #expect(ridge.alpha == PhraseRidge.defaultAlpha)
+        for (channel, label) in labels.enumerated() {
+            let scores = ridge.scores(try #require(Trace(motion(channel, duration: 1.7, warp: 1.15))).shape)
+            #expect(ridge.classes[scores.indices.max { scores[$0] < scores[$1] }!] == label)
+        }
+        let twoTakes = try labels.indices.flatMap { channel in
+            try (1...2).map { take in try #require(Trace(motion(channel, duration: 1.5, warp: 1 + 0.1 * Double(take)))).shape }
+        }
+        #expect(PhraseRidge(shapes: twoTakes, labels: labels.flatMap { [$0, $0] })?.alpha != nil)
     }
 
     @Test func savedClassifierRebuildsTheSameMatches() throws {
