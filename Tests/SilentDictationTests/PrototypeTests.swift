@@ -166,6 +166,36 @@ struct PrototypeTests {
         }
     }
 
+    @Test func crossValidationNeverTrainsOnHeldOutTake() throws {
+        let labels = [UUID(), UUID(), UUID()]
+        var examples: [Example] = []
+        for (channel, label) in labels.enumerated() {
+            for slot in 1...3 {
+                let trace = try #require(Trace(motion(channel, duration: 1.5, warp: 1 + 0.1 * Double(slot))))
+                examples.append(Example(label: label, slotIndex: slot, trace: trace))
+            }
+        }
+        for control in [Control.idle, .head] {
+            let trace = try #require(Trace(motion(control == .idle ? nil : 4, duration: 1.5, amplitude: 0.05)))
+            examples.append(Example(label: nil, slotIndex: nil, trace: trace, control: control))
+        }
+
+        let folds = CrossValidation.folds(examples)
+        #expect(folds.count == 3 + 2)
+        #expect(folds.flatMap(\.test).sorted() == Array(examples.indices))
+        for fold in folds {
+            #expect(Set(fold.train).isDisjoint(with: fold.test))
+            #expect(Set(fold.train).union(fold.test) == Set(examples.indices))
+            let heldSlots = Set(fold.test.compactMap { examples[$0].label == nil ? nil : examples[$0].slotIndex })
+            #expect(!fold.train.contains { examples[$0].label != nil && heldSlots.contains(examples[$0].slotIndex ?? 0) })
+        }
+
+        let report = CrossValidation.run(examples)
+        #expect(report.overall.trials == 9)
+        #expect(report.overall.top1 == 9)
+        #expect(report.controlTrials == 2)
+    }
+
     private func temporaryFolder() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     }

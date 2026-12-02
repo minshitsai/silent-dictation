@@ -8,6 +8,10 @@ enum Entry {
         let arguments = CommandLine.arguments
         if arguments.contains("--probe-motion") {
             runMotionProbe()
+        } else if let index = arguments.firstIndex(of: "--cross-validate") {
+            let folder = arguments.indices.contains(index + 1)
+                ? URL(fileURLWithPath: arguments[index + 1], isDirectory: true) : DatasetStore.defaultFolder
+            exit(runCrossValidation(folder: folder))
         } else {
             SilentDictationApp.main()
         }

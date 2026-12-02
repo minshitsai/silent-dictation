@@ -23,6 +23,16 @@ The **即時動作** sidebar shows the last three seconds of rotation rate and u
 
 Recordings include the original Core Motion timestamps and rotation rate (rad/s) and user acceleration (g) on all three axes. Slots, superseded takes, sample rates, and evaluation results are in `dataset.json`. Use **本機錄製** to find them. The app resumes evaluation rounds after relaunch. Datasets from the earlier spoken-and-silent version still load: their silent takes keep training, spoken takes are ignored, and old evaluations show the combined model's result.
 
+## Measure
+
+Leave-one-slot-out cross-validation over the stored dataset, without recording anything new. Each fold trains on the other slots plus the controls and tests one slot's takes; each control is also held out once. It prints per-phrase and overall top-1, top-3, and controls rejected.
+
+```sh
+"dist/Silent Dictation.app/Contents/MacOS/SilentDictation" --cross-validate [dataset-folder]
+```
+
+The folder defaults to `~/Library/Application Support/Silent Dictation/`.
+
 ```sh
 swift test -c release
 ```
