@@ -1,24 +1,25 @@
 import Foundation
 
-struct Phrase: Codable, Identifiable {
+struct Phrase: Codable, Identifiable, Equatable {
     var id = UUID()
-    let text: String
+    var text: String
 }
 
 enum TakeKind: String, Codable {
+    // `spoken` takes come from datasets recorded before collection became silent-only. They load but never train.
     case spoken, silent, trainingControl, evaluation, practice
 }
 
 enum Control: String, Codable {
     case idle, head
-    var title: String { self == .idle ? "Stay still" : "Move your head normally" }
+    var title: String { self == .idle ? "保持不動" : "自然轉頭" }
     var instruction: String {
-        self == .idle ? "Keep your mouth and head relaxed for about two seconds."
-            : "Gently turn, nod, or look around for about two seconds."
+        self == .idle ? "嘴巴與頭部放鬆，維持約兩秒。"
+            : "輕輕轉頭、點頭或四處看，維持約兩秒。"
     }
 }
 
-struct PairSlot: Hashable, Codable {
+struct Slot: Hashable, Codable {
     let phraseID: UUID
     let index: Int
 }
@@ -28,6 +29,7 @@ struct Take: Codable, Identifiable {
     let kind: TakeKind
     let phraseID: UUID?
     let label: String?
+    // The slot index. The key keeps its original name so existing dataset files load.
     let pairIndex: Int?
     let control: Control?
     let controlIndex: Int?
@@ -36,12 +38,13 @@ struct Take: Codable, Identifiable {
     let recordedAt: Date
     let startedAtUptime: Double
     let stoppedAtUptime: Double
-    let audioStartedAtUptime: Double?
     let sampleCount: Int
     let observedHz: Double
-    var transcript: String?
-    var transcriptionError: String?
     var supersededBy: UUID?
+    // Spoken-take details from older datasets, kept so saving does not drop them.
+    var audioStartedAtUptime: Double? = nil
+    var transcript: String? = nil
+    var transcriptionError: String? = nil
 }
 
 struct Trial: Codable {
@@ -52,8 +55,28 @@ struct Trial: Codable {
 
 struct TrialResult: Codable {
     let takeID: UUID
-    let spoken: Prediction
-    let combined: Prediction
+    let prediction: Prediction
+
+    init(takeID: UUID, prediction: Prediction) {
+        self.takeID = takeID
+        self.prediction = prediction
+    }
+
+    private enum CodingKeys: String, CodingKey { case takeID, prediction, combined }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        takeID = try container.decode(UUID.self, forKey: .takeID)
+        // Older rounds scored a spoken-only and a combined model; the combined one is the current model's ancestor.
+        prediction = try container.decodeIfPresent(Prediction.self, forKey: .prediction)
+            ?? container.decode(Prediction.self, forKey: .combined)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(takeID, forKey: .takeID)
+        try container.encode(prediction, forKey: .prediction)
+    }
 }
 
 struct Evaluation: Codable, Identifiable {
@@ -66,10 +89,13 @@ struct Evaluation: Codable, Identifiable {
 }
 
 struct Dataset: Codable {
-    static let pairGoal = 5
+    static let takeGoal = 5
+    static let phraseLimit = 50
+    static let phraseLength = 40
     static let trainingControls: [Control] = [.idle, .head, .idle, .head]
     static let defaultPhrases = [
-        "Go ahead", "Stand by", "Say again", "All clear", "Copy that", "On my way"
+        "好，收到", "我晚點回你", "開會中", "謝謝", "等一下", "沒問題", "我在路上", "再說一次", "不用了", "我知道了",
+        "確認", "取消", "送出", "復原", "下一個", "返回", "打電話給我", "辛苦了", "對不起", "明天見"
     ]
 
     var phrases = defaultPhrases.map { Phrase(text: $0) }
@@ -77,26 +103,38 @@ struct Dataset: Codable {
     var evaluations: [Evaluation] = []
     var modelID: UUID?
 
-    func take(in slot: PairSlot, kind: TakeKind) -> Take? {
+    /// Applies edited phrases. A phrase keeps its ID and takes only while its text is unchanged.
+    func revisingPhrases(_ drafts: [Phrase]) throws -> Dataset {
+        let revised = drafts.map { Phrase(id: $0.id, text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let keys = revised.map { $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current) }
+        guard (1...Self.phraseLimit).contains(revised.count),
+              revised.allSatisfy({ (1...Self.phraseLength).contains($0.text.count) }),
+              Set(keys).count == keys.count else {
+            throw PrototypeError.message("請輸入 1 到 \(Self.phraseLimit) 句不重複的句子，每句 1 到 \(Self.phraseLength) 個字。")
+        }
+        var updated = self
+        updated.phrases = revised.map { draft in
+            phrases.first { $0.id == draft.id && $0.text == draft.text } ?? Phrase(text: draft.text)
+        }
+        return updated
+    }
+
+    func take(in slot: Slot) -> Take? {
         takes.first {
-            $0.supersededBy == nil && $0.kind == kind &&
+            $0.supersededBy == nil && $0.kind == .silent &&
             $0.phraseID == slot.phraseID && $0.pairIndex == slot.index
         }
     }
 
-    func complete(_ slot: PairSlot) -> Bool {
-        take(in: slot, kind: .spoken) != nil && take(in: slot, kind: .silent) != nil
+    func takeCount(for phraseID: UUID) -> Int {
+        (1...Self.takeGoal).filter { take(in: Slot(phraseID: phraseID, index: $0)) != nil }.count
     }
 
-    func pairCount(for phraseID: UUID) -> Int {
-        (1...Self.pairGoal).filter { complete(PairSlot(phraseID: phraseID, index: $0)) }.count
-    }
-
-    var nextPair: PairSlot? {
+    var nextSlot: Slot? {
         for phrase in phrases {
-            for index in 1...Self.pairGoal {
-                let slot = PairSlot(phraseID: phrase.id, index: index)
-                if !complete(slot) { return slot }
+            for index in 1...Self.takeGoal {
+                let slot = Slot(phraseID: phrase.id, index: index)
+                if take(in: slot) == nil { return slot }
             }
         }
         return nil
@@ -113,17 +151,16 @@ struct Dataset: Codable {
     }
 
     var trainingTakes: [Take] {
-        var examples: [Take] = []
-        for phrase in phrases {
-            for index in 1...Self.pairGoal {
-                let slot = PairSlot(phraseID: phrase.id, index: index)
-                if let spoken = take(in: slot, kind: .spoken), let silent = take(in: slot, kind: .silent) {
-                    examples.append(contentsOf: [spoken, silent])
-                }
-            }
+        let silent = phrases.flatMap { phrase in
+            (1...Self.takeGoal).compactMap { take(in: Slot(phraseID: phrase.id, index: $0)) }
         }
-        examples.append(contentsOf: Self.trainingControls.indices.compactMap(trainingControl))
-        return examples
+        return silent + Self.trainingControls.indices.compactMap(trainingControl)
+    }
+
+    func evaluationTrials() -> [Trial] {
+        let repeats = phrases.count <= 10 ? 2 : 1
+        let phraseTrials = phrases.flatMap { Array(repeating: Trial(phrase: $0, control: nil), count: repeats) }
+        return (phraseTrials + Self.trainingControls.map { Trial(phrase: nil, control: $0) }).shuffled()
     }
 }
 
@@ -144,9 +181,11 @@ struct DatasetStore {
         decoder.dateDecodingStrategy = .iso8601
     }
 
+    var exists: Bool { FileManager.default.fileExists(atPath: manifest.path) }
+
     func load() throws -> Dataset {
         try ensureFolders()
-        if !FileManager.default.fileExists(atPath: manifest.path) {
+        if !exists {
             let dataset = Dataset()
             try save(dataset)
             return dataset
@@ -158,7 +197,6 @@ struct DatasetStore {
         try encoder.encode(dataset).write(to: manifest, options: .atomic)
     }
 
-    func audioURL(_ id: UUID) -> URL { recordings.appendingPathComponent("\(id.uuidString).wav") }
     private func motionURL(_ id: UUID) -> URL { recordings.appendingPathComponent("\(id.uuidString).motion.json") }
     private func modelURL(_ id: UUID) -> URL { models.appendingPathComponent("\(id.uuidString).json") }
 
@@ -179,7 +217,6 @@ struct DatasetStore {
     }
 
     func removeUncommittedFiles(_ id: UUID) {
-        try? FileManager.default.removeItem(at: audioURL(id))
         try? FileManager.default.removeItem(at: motionURL(id))
     }
 

@@ -1,104 +1,193 @@
 import Foundation
-import XCTest
 @testable import SilentDictation
+import Testing
 
-final class PrototypeTests: XCTestCase {
-    func testTimeWarpMatchesDifferentTempoAndRejectsControls() throws {
+struct PrototypeTests {
+    @Test func timeWarpMatchesDifferentTempoAndRejectsControls() throws {
         let first = UUID()
         let second = UUID()
-        let reference = try XCTUnwrap(Trace(motion(0, duration: 1.3)))
-        let newTempo = try XCTUnwrap(Trace(motion(0, duration: 2.1, warp: 1.35)))
-        let other = try XCTUnwrap(Trace(motion(1, duration: 1.45)))
-        let idle = try XCTUnwrap(Trace(motion(nil, duration: 1.5)))
+        let reference = try #require(Trace(motion(0, duration: 1.3)))
+        let newTempo = try #require(Trace(motion(0, duration: 2.1, warp: 1.35)))
+        let other = try #require(Trace(motion(1, duration: 1.45)))
+        let idle = try #require(Trace(motion(nil, duration: 1.5)))
         let classifier = MotionClassifier([
-            Example(label: first, pairIndex: 1, kind: .spoken, trace: reference),
-            Example(label: second, pairIndex: 1, kind: .spoken, trace: other),
-            Example(label: nil, pairIndex: nil, kind: .trainingControl, trace: idle)
+            Example(label: first, slotIndex: 1, trace: reference),
+            Example(label: second, slotIndex: 1, trace: other),
+            Example(label: nil, slotIndex: nil, trace: idle)
         ])
-        XCTAssertLessThan(reference.distance(to: newTempo), reference.distance(to: other))
-        XCTAssertEqual(classifier.match(newTempo)?.label, first)
-        XCTAssertNil(classifier.match(idle))
+        #expect(reference.distance(to: newTempo) < reference.distance(to: other))
+        #expect(classifier.match(newTempo)?.ranked.first == first)
+        #expect(classifier.match(idle) == nil)
     }
 
-    func testClosePhrasesReturnTentativeGuessWhileControlsAreRejected() throws {
+    @Test func closePhrasesReturnTentativeGuessWhileControlsAreRejected() throws {
         let first = UUID()
         let second = UUID()
-        let phrase = try XCTUnwrap(Trace(motion(0, duration: 1.5)))
-        let idle = try XCTUnwrap(Trace(motion(nil, duration: 1.5)))
-        let head = try XCTUnwrap(Trace(motion(0, duration: 1.5, amplitude: 0.7)))
+        let phrase = try #require(Trace(motion(0, duration: 1.5)))
+        let idle = try #require(Trace(motion(nil, duration: 1.5)))
+        let head = try #require(Trace(motion(0, duration: 1.5, amplitude: 0.7)))
         let classifier = MotionClassifier([
-            Example(label: first, pairIndex: 1, kind: .silent, trace: phrase),
-            Example(label: second, pairIndex: 1, kind: .silent, trace: phrase),
-            Example(label: nil, pairIndex: nil, kind: .trainingControl, trace: idle, control: .idle),
-            Example(label: nil, pairIndex: nil, kind: .trainingControl, trace: head, control: .head)
+            Example(label: first, slotIndex: 1, trace: phrase),
+            Example(label: second, slotIndex: 1, trace: phrase),
+            Example(label: nil, slotIndex: nil, trace: idle, control: .idle),
+            Example(label: nil, slotIndex: nil, trace: head, control: .head)
         ])
-        let match = try XCTUnwrap(classifier.match(phrase))
-        XCTAssertTrue(match.tentative)
-        XCTAssertEqual(Set([match.label, try XCTUnwrap(match.alternative)]), Set([first, second]))
-        XCTAssertNil(classifier.match(idle))
-        XCTAssertNil(classifier.match(head))
-
-        let encoded = try JSONEncoder().encode(classifier)
-        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        legacy.removeValue(forKey: "calibration")
-        let restored = try JSONDecoder().decode(MotionClassifier.self, from: JSONSerialization.data(withJSONObject: legacy))
-        XCTAssertNil(restored.match(phrase))
+        let match = try #require(classifier.match(phrase))
+        #expect(match.tentative)
+        #expect(Set(match.ranked) == Set([first, second]))
+        #expect(classifier.match(idle) == nil)
+        #expect(classifier.match(head) == nil)
     }
 
-    func testTrainAndReloadKeepBothModelsAndExcludeHeldOutAndReplacedTakes() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    @Test func predictionRanksTopThreeCandidates() throws {
+        let phrases = (1...4).map { Phrase(text: "句子\($0)") }
+        let shapes = [(0, 4.0), (1, 4.0), (2, 4.0), (0, 2.0)]
+        var examples = try zip(phrases, shapes).map { phrase, shape in
+            Example(label: phrase.id, slotIndex: 1,
+                    trace: try #require(Trace(motion(shape.0, duration: 1.5, cycles: shape.1))))
+        }
+        let idle = try #require(Trace(motion(nil, duration: 1.5)))
+        examples.append(Example(label: nil, slotIndex: nil, trace: idle, control: .idle))
+        let model = ModelBundle(phrases: phrases, trainingIDs: [], classifier: MotionClassifier(examples))
+
+        let prediction = model.predict(Trace(motion(0, duration: 1.9, warp: 1.2)))
+        #expect(prediction.candidates.count == MotionClassifier.candidateLimit)
+        #expect(prediction.phraseID == phrases[0].id)
+        #expect(Set(prediction.candidates.map(\.id)).count == MotionClassifier.candidateLimit)
+        #expect(model.predict(idle).candidates.isEmpty)
+        #expect(model.predict(nil).candidates.isEmpty)
+    }
+
+    @Test func phraseRevisionValidatesAndKeepsOnlyUnchangedPhrases() throws {
+        let dataset = Dataset()
+        #expect(dataset.phrases.count == 20)
+        var drafts = dataset.phrases
+        drafts.remove(at: 2)
+        drafts[4].text = "改過的句子"
+        drafts[5].text = "  \(drafts[5].text)  "
+        drafts.append(Phrase(text: "新的句子"))
+        let revised = try dataset.revisingPhrases(drafts).phrases
+
+        #expect(revised.map(\.text).last == "新的句子")
+        #expect(revised.count == 20)
+        #expect(!revised.contains { $0.id == dataset.phrases[2].id })
+        #expect(!dataset.phrases.contains { $0.id == revised[4].id })
+        let kept = revised.indices.filter { $0 != 4 && $0 != revised.count - 1 }
+        #expect(kept.allSatisfy { index in dataset.phrases.contains { $0.id == revised[index].id } })
+
+        let fifty = (1...Dataset.phraseLimit).map { Phrase(text: "第\($0)句") }
+        #expect(throws: Never.self) { try dataset.revisingPhrases(fifty) }
+        for invalid in [
+            fifty + [Phrase(text: "第五十一句")],
+            [],
+            [Phrase(text: "謝謝"), Phrase(text: " 謝謝")],
+            [Phrase(text: "好"), Phrase(text: "  ")],
+            [Phrase(text: String(repeating: "字", count: Dataset.phraseLength + 1))]
+        ] {
+            #expect(throws: PrototypeError.self) { try dataset.revisingPhrases(invalid) }
+        }
+    }
+
+    @Test func evaluationRepeatsShortListsAndAddsControls() throws {
+        var dataset = Dataset()
+        #expect(dataset.evaluationTrials().count == 20 + 4)
+        dataset.phrases = Array(dataset.phrases.prefix(10))
+        let trials = dataset.evaluationTrials()
+        #expect(trials.count == 10 * 2 + 4)
+        #expect(trials.filter { $0.control != nil }.count == 4)
+    }
+
+    @Test func trainUsesSilentTakesAndControlsOnly() throws {
+        let folder = temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = DatasetStore(folder: folder)
         var dataset = try store.load()
         let testPhrase = dataset.phrases[0]
-        let outdated = take(kind: .spoken, phrase: testPhrase, pairIndex: 1)
-        dataset.takes.append(outdated)
+        let outdated = take(kind: .silent, phrase: testPhrase, slotIndex: 1)
+        let spoken = take(kind: .spoken, phrase: testPhrase, slotIndex: 1)
+        dataset.takes += [outdated, spoken]
         for (channel, phrase) in dataset.phrases.prefix(2).enumerated() {
-            for kind in [TakeKind.spoken, .silent] {
-                let example = take(kind: kind, phrase: phrase, pairIndex: 1)
-                if channel == 0 && kind == .spoken {
-                    dataset.takes[0].supersededBy = example.id
-                }
-                try store.writeMotion(motion(channel, duration: kind == .spoken ? 1.3 : 1.8), id: example.id)
-                dataset.takes.append(example)
-            }
+            let example = take(kind: .silent, phrase: phrase, slotIndex: 1)
+            if channel == 0 { dataset.takes[0].supersededBy = example.id }
+            try store.writeMotion(motion(channel, duration: 1.8), id: example.id)
+            dataset.takes.append(example)
         }
         dataset.takes.append(take(kind: .evaluation, phrase: testPhrase))
         dataset.takes.append(take(kind: .practice))
-        dataset.takes.append(take(kind: .spoken, phrase: testPhrase, pairIndex: 2))
         let control = take(kind: .trainingControl, controlIndex: 0)
         try store.writeMotion(motion(nil, duration: 1.5), id: control.id)
         dataset.takes.append(control)
         try store.save(dataset)
+
         let loaded = try store.load()
-        XCTAssertEqual(loaded.nextPair, PairSlot(phraseID: testPhrase.id, index: 2))
+        #expect(loaded.nextSlot == Slot(phraseID: testPhrase.id, index: 2))
         let fitted = try ModelBundle.train(dataset: loaded, store: store)
-        XCTAssertFalse(fitted.trainingIDs.contains(outdated.id))
-        XCTAssertEqual(fitted.spoken.examples.map(\.kind), [.spoken, .spoken, .trainingControl])
-        XCTAssertEqual(fitted.combined.examples.map(\.kind), [.spoken, .silent, .spoken, .silent, .trainingControl])
+        #expect(!fitted.trainingIDs.contains(outdated.id))
+        #expect(!fitted.trainingIDs.contains(spoken.id))
+        #expect(fitted.trainingIDs.count == 3)
         try store.writeModel(fitted)
         let restored = try store.readModel(fitted.id)
-        let fresh = Trace(motion(0, duration: 1.7, warp: 1.25))
-        XCTAssertEqual(restored.predict(fresh, combined: false).phraseID, testPhrase.id)
-        XCTAssertEqual(restored.predict(fresh, combined: true).phraseID, testPhrase.id)
+        #expect(restored.predict(Trace(motion(0, duration: 1.7, warp: 1.25))).phraseID == testPhrase.id)
     }
 
-    private func motion(_ channel: Int?, duration: Double, warp: Double = 1, amplitude: Double = 0.07) -> [MotionSample] {
-        let steps = Int(duration * 50)
-        return (0...steps).map { index in
-            let progress = pow(Double(index) / Double(steps), warp)
-            let value = amplitude * sin(progress * 4 * .pi) * sin(progress * .pi)
-            return MotionSample(timestamp: 100 + Double(index) / 50,
-                                rotationX: channel == 0 ? value : 0, rotationY: channel == 1 ? value : 0,
-                                rotationZ: 0, accelerationX: 0, accelerationY: 0, accelerationZ: 0)
+    @Test func legacyDatasetWithSpokenTakesAndTwoModelEvaluationsLoads() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phrase = UUID()
+        let spoken = UUID()
+        let silent = UUID()
+        let legacy = """
+        {"modelID":"\(UUID())","phrases":[{"id":"\(phrase)","text":"Go ahead"}],
+         "takes":[
+          {"id":"\(spoken)","kind":"spoken","phraseID":"\(phrase)","label":"Go ahead","pairIndex":1,
+           "recordedAt":"2026-11-01T08:00:00Z","startedAtUptime":10,"stoppedAtUptime":12,"audioStartedAtUptime":10.1,
+           "sampleCount":100,"observedHz":50,"transcript":"go ahead"},
+          {"id":"\(silent)","kind":"silent","phraseID":"\(phrase)","label":"Go ahead","pairIndex":1,
+           "recordedAt":"2026-11-01T08:00:05Z","startedAtUptime":15,"stoppedAtUptime":17,"sampleCount":100,"observedHz":50}],
+         "evaluations":[{"id":"\(UUID())","startedAt":"2026-11-01T09:00:00Z","modelID":"\(UUID())",
+          "trials":[{"phrase":{"id":"\(phrase)","text":"Go ahead"}},{"control":"idle"}],
+          "results":[
+           {"takeID":"\(UUID())","spoken":{"text":"Unsure"},
+            "combined":{"phraseID":"\(phrase)","text":"Go ahead","tentative":true,"alternative":"Stand by"}},
+           {"takeID":"\(UUID())","spoken":{"phraseID":"\(phrase)","text":"Go ahead"},"combined":{"text":"Unsure"}}]}]}
+        """
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(legacy.utf8).write(to: folder.appendingPathComponent("dataset.json"))
+        let store = DatasetStore(folder: folder)
+
+        for dataset in [try store.load(), try { try store.save(store.load()); return try store.load() }()] {
+            #expect(dataset.trainingTakes.map(\.id) == [silent])
+            #expect(dataset.nextSlot == Slot(phraseID: phrase, index: 2))
+            #expect(dataset.takes.first { $0.id == spoken }?.transcript == "go ahead")
+            let results = try #require(dataset.evaluations.first?.results)
+            #expect(results[0].prediction.phraseID == phrase)
+            #expect(results[0].prediction.tentative)
+            #expect(results[1].prediction.candidates.isEmpty)
         }
     }
 
-    private func take(kind: TakeKind, phrase: Phrase? = nil, pairIndex: Int? = nil,
+    private func temporaryFolder() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    }
+
+    private func motion(_ channel: Int?, duration: Double, warp: Double = 1, amplitude: Double = 0.07,
+                        cycles: Double = 4) -> [MotionSample] {
+        let steps = Int(duration * 50)
+        return (0...steps).map { index in
+            let progress = pow(Double(index) / Double(steps), warp)
+            let value = amplitude * sin(progress * cycles * .pi) * sin(progress * .pi)
+            let axis = (0..<6).map { $0 == channel ? value : 0 }
+            return MotionSample(timestamp: 100 + Double(index) / 50,
+                                rotationX: axis[0], rotationY: axis[1], rotationZ: axis[2],
+                                accelerationX: axis[3], accelerationY: axis[4], accelerationZ: axis[5])
+        }
+    }
+
+    private func take(kind: TakeKind, phrase: Phrase? = nil, slotIndex: Int? = nil,
                       controlIndex: Int? = nil) -> Take {
-        Take(id: UUID(), kind: kind, phraseID: phrase?.id, label: phrase?.text, pairIndex: pairIndex,
+        Take(id: UUID(), kind: kind, phraseID: phrase?.id, label: phrase?.text, pairIndex: slotIndex,
              control: controlIndex.map { Dataset.trainingControls[$0] }, controlIndex: controlIndex,
              evaluationID: nil, evaluationIndex: nil, recordedAt: Date(), startedAtUptime: 100,
-             stoppedAtUptime: 102, audioStartedAtUptime: nil, sampleCount: 101, observedHz: 50)
+             stoppedAtUptime: 102, sampleCount: 101, observedHz: 50)
     }
 }

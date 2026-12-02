@@ -8,15 +8,6 @@ enum Entry {
         let arguments = CommandLine.arguments
         if arguments.contains("--probe-motion") {
             runMotionProbe()
-        } else if let index = arguments.firstIndex(of: "--transcribe"),
-                  arguments.indices.contains(index + 1) {
-            do {
-                let runtime = try WhistleRuntime.installed()
-                print(try runtime.transcribe(URL(fileURLWithPath: arguments[index + 1])))
-            } catch {
-                fputs("\(error.localizedDescription)\n", stderr)
-                exit(1)
-            }
         } else {
             SilentDictationApp.main()
         }
