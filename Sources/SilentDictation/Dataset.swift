@@ -97,6 +97,8 @@ struct Evaluation: Codable, Identifiable {
 
 struct Dataset: Codable {
     static let takeGoal = 5
+    // Training needs at least two phrases.
+    static let phraseMinimum = 2
     static let phraseLimit = 50
     static let phraseLength = 40
     static let shortList = 10
@@ -115,10 +117,10 @@ struct Dataset: Codable {
     func revisingPhrases(_ drafts: [Phrase]) throws -> Dataset {
         let revised = drafts.map { Phrase(id: $0.id, text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let keys = revised.map { $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current) }
-        guard (1...Self.phraseLimit).contains(revised.count),
+        guard (Self.phraseMinimum...Self.phraseLimit).contains(revised.count),
               revised.allSatisfy({ (1...Self.phraseLength).contains($0.text.count) }),
               Set(keys).count == keys.count else {
-            throw PrototypeError.message("請輸入 1 到 \(Self.phraseLimit) 句不重複的句子，每句 1 到 \(Self.phraseLength) 個字。")
+            throw PrototypeError.message("請輸入 \(Self.phraseMinimum) 到 \(Self.phraseLimit) 句不重複的句子，每句 1 到 \(Self.phraseLength) 個字。")
         }
         var updated = self
         updated.phrases = revised.map { draft in

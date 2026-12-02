@@ -103,7 +103,7 @@ private struct MotionPlot: View {
             }
             plot(limit: limit)
             HStack {
-                Text("−\(Int(MotionFeed.displaySeconds)) s")
+                Text("−\(Int(MotionFeed.displaySeconds)) 秒")
                 Spacer()
                 Text("現在")
             }

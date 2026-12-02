@@ -139,9 +139,10 @@ struct MotionClassifier: Codable {
         let ranked = nearestByPhrase.sorted {
             $0.value == $1.value ? $0.key.uuidString < $1.key.uuidString : $0.value < $1.value
         }
-        guard let best = ranked.first, best.value <= maxDistance, best.value < nearestControl else { return nil }
+        let accepted = ranked.prefix { $0.value <= maxDistance && $0.value < nearestControl }
+        guard let best = accepted.first else { return nil }
         let close = ranked.dropFirst().first.map { $0.value <= best.value * 1.12 + 0.002 } ?? false
-        return Match(ranked: ranked.prefix(Self.candidateLimit).map(\.key),
+        return Match(ranked: accepted.prefix(Self.candidateLimit).map(\.key),
                      tentative: close || best.value > calibration.typicalDistance)
     }
 }

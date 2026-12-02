@@ -78,8 +78,9 @@ struct WorkspaceView: View {
             if !event.isARepeat && session.canRecord { session.toggleRecording() }
             return nil
         }
-        if event.keyCode == 53 && session.recordingAt != nil {
-            session.cancelRecording()
+        // Esc is always consumed so AppKit never beeps.
+        if event.keyCode == 53 {
+            if session.recordingAt != nil { session.cancelRecording() }
             return nil
         }
         return event
@@ -197,7 +198,7 @@ struct WorkspaceView: View {
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([session.store.folder])
             } label: {
-                Label("本機錄製", systemImage: "folder")
+                Label("本機錄製檔", systemImage: "folder")
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 9)
             }
@@ -218,7 +219,7 @@ struct WorkspaceView: View {
     private var collection: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("收集靜音錄製").font(.title2.weight(.semibold))
+                Text("收集無聲錄製").font(.title2.weight(.semibold))
                 Text("已錄 \(session.takeCount) / \(session.dataset.phrases.count * Dataset.takeGoal) 次 · 對照組 \(session.controlCount) / \(Dataset.trainingControls.count)")
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
             }
@@ -392,7 +393,7 @@ struct WorkspaceView: View {
 
             if let started = session.recordingAt {
                 TimelineView(.periodic(from: started, by: 0.1)) { tick in
-                    Text(String(format: "%.1f s", max(0, tick.date.timeIntervalSince(started))))
+                    Text(String(format: "%.1f 秒", max(0, tick.date.timeIntervalSince(started))))
                         .monospacedDigit().font(.callout).foregroundStyle(.red)
                 }
                 Text("Esc 取消").font(.caption).foregroundStyle(.secondary)
@@ -408,7 +409,7 @@ struct WorkspaceView: View {
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
             .disabled(!session.canTrain)
-            .help("用已存的靜音錄製與對照組訓練動作模型")
+            .help("用已存的無聲錄製與對照組訓練動作模型")
         }
         .padding(.horizontal, 22).padding(.vertical, 12)
     }
@@ -439,7 +440,7 @@ private struct PhraseEditor: View {
                             .buttonStyle(.borderless)
                             .help("刪除這一句")
                             .accessibilityLabel("刪除\(draft.text)")
-                            .disabled(drafts.count <= 1)
+                            .disabled(drafts.count <= Dataset.phraseMinimum)
                         }
                     }
                 }

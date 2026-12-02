@@ -9,8 +9,8 @@ enum Entry {
         if arguments.contains("--probe-motion") {
             runMotionProbe()
         } else if let index = arguments.firstIndex(of: "--cross-validate") {
-            let folder = arguments.indices.contains(index + 1)
-                ? URL(fileURLWithPath: arguments[index + 1], isDirectory: true) : DatasetStore.defaultFolder
+            let path = arguments.dropFirst(index + 1).first.flatMap { $0.hasPrefix("-") ? nil : $0 }
+            let folder = path.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? DatasetStore.defaultFolder
             exit(runCrossValidation(folder: folder))
         } else {
             SilentDictationApp.main()

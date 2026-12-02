@@ -17,6 +17,8 @@ enum CrossValidation {
         var phrases: [UUID: Tally] = [:]
         var controlTrials = 0
         var controlsRejected = 0
+        /// Phrase takes whose phrase had no training example in their fold.
+        var skipped = 0
 
         var overall: Tally {
             phrases.values.reduce(into: Tally()) {
@@ -44,9 +46,15 @@ enum CrossValidation {
     static func run(_ examples: [Example]) -> Report {
         var report = Report()
         for fold in folds(examples) {
-            let classifier = MotionClassifier(fold.train.map { examples[$0] })
+            let training = fold.train.map { examples[$0] }
+            let trainedLabels = Set(training.compactMap(\.label))
+            let classifier = MotionClassifier(training)
             for index in fold.test {
                 let example = examples[index]
+                if let label = example.label, !trainedLabels.contains(label) {
+                    report.skipped += 1
+                    continue
+                }
                 let ranked = classifier.match(example.trace)?.ranked ?? []
                 if let label = example.label {
                     var tally = report.phrases[label, default: Tally()]
@@ -77,16 +85,17 @@ func runCrossValidation(folder: URL) -> Int32 {
         let percent = { (part: Int, whole: Int) in
             whole == 0 ? "無資料" : String(format: "%.1f%% (%d/%d)", Double(part) * 100 / Double(whole), part, whole)
         }
-        print("留一槽交叉驗證 · \(report.phrases.count) 句 · \(report.overall.trials) 筆靜音錄製 · \(report.controlTrials) 筆對照")
-        print("句子\t次數\ttop-1\ttop-3")
+        print("交叉驗證（每次保留一輪錄製）· \(report.phrases.count) 句 · \(report.overall.trials) 筆無聲錄製 · \(report.controlTrials) 筆對照")
+        print("句子\t次數\t第一名\t前三名")
         for phrase in dataset.phrases {
             guard let tally = report.phrases[phrase.id] else { continue }
             print("\(phrase.text)\t\(tally.trials)\t\(tally.top1)\t\(tally.top3)")
         }
         let overall = report.overall
-        print("整體 top-1\t\(percent(overall.top1, overall.trials))")
-        print("整體 top-3\t\(percent(overall.top3, overall.trials))")
+        print("整體第一名\t\(percent(overall.top1, overall.trials))")
+        print("整體前三名\t\(percent(overall.top3, overall.trials))")
         print("對照組拒絕\t\(percent(report.controlsRejected, report.controlTrials))")
+        print("略過（該輪沒有同句的訓練錄製）\t\(report.skipped)")
         return 0
     } catch {
         fputs("交叉驗證失敗：\(error.localizedDescription)\n", stderr)

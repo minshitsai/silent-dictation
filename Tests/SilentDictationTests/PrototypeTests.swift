@@ -63,6 +63,20 @@ struct PrototypeTests {
         #expect(model.predict(nil).candidates.isEmpty)
     }
 
+    @Test func candidatesOutsideTheMatchGatesAreDropped() throws {
+        let near = UUID()
+        let far = UUID()
+        var examples: [Example] = []
+        for slot in 1...2 {
+            examples.append(Example(label: near, slotIndex: slot, trace: try #require(Trace(motion(0, duration: 1.5)))))
+            examples.append(Example(label: far, slotIndex: slot, trace: try #require(Trace(motion(1, duration: 1.5)))))
+        }
+        let classifier = MotionClassifier(examples)
+        let query = try #require(Trace(motion(0, duration: 1.6, warp: 1.1)))
+        #expect(query.relativeMotion.distance(to: examples[1].trace.relativeMotion) > classifier.maxDistance)
+        #expect(classifier.match(query)?.ranked == [near])
+    }
+
     @Test func phraseRevisionValidatesAndKeepsOnlyUnchangedPhrases() throws {
         let dataset = Dataset()
         #expect(dataset.phrases.count == 20)
@@ -85,6 +99,7 @@ struct PrototypeTests {
         for invalid in [
             fifty + [Phrase(text: "第五十一句")],
             [],
+            [Phrase(text: "只有一句")],
             [Phrase(text: "謝謝"), Phrase(text: " 謝謝")],
             [Phrase(text: "好"), Phrase(text: "  ")],
             [Phrase(text: String(repeating: "字", count: Dataset.phraseLength + 1))]
@@ -199,6 +214,15 @@ struct PrototypeTests {
         #expect(report.overall.trials == 9)
         #expect(report.overall.top1 == 9)
         #expect(report.controlTrials == 2)
+    }
+
+    @Test func crossValidationSkipsTakesWithoutTrainingExamples() throws {
+        let examples = try (0..<3).map { channel in
+            Example(label: UUID(), slotIndex: 1, trace: try #require(Trace(motion(channel, duration: 1.5))))
+        }
+        let report = CrossValidation.run(examples)
+        #expect(report.overall.trials == 0)
+        #expect(report.skipped == 3)
     }
 
     private func temporaryFolder() -> URL {

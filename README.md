@@ -9,6 +9,8 @@ A standalone macOS 14+ prototype for recognizing a small vocabulary from AirPods
 open "dist/Silent Dictation.app"
 ```
 
+Building needs full Xcode selected with `xcode-select`; Command Line Tools alone cannot build the SwiftUI macros.
+
 Wear your AirPods, connect them to the Mac, and select them as sound output. The app enables recording after it receives a live motion stream and shows the observed sample rate. Allow Motion & Fitness access if macOS asks. The app never opens the microphone and never plays a sound: AirPods motion is its only input. The interface is in Taiwan Traditional Chinese.
 
 The **即時動作** sidebar shows the last three seconds of rotation rate and user acceleration on the X, Y, and Z axes. The sidebar button in the header toggles it. The plots update whenever motion is streaming, including between takes.
@@ -21,7 +23,7 @@ The **即時動作** sidebar shows the last three seconds of rotation rate and u
 - **訓練** fits one motion-only template classifier on the silent takes. It compares time-normalized motion shapes with banded dynamic time warping and uses the controls to filter idle and head motion. The app retrains at launch when the saved model is out of date.
 - **試用** runs a fresh silent take through the model and shows up to three ranked candidates. Weak matches are marked as a best guess; controls and poor matches are rejected. **評估** saves a shuffled round with one fresh take per phrase (two when there are 10 or fewer phrases) and the four controls. Results include top-1 and top-3 accuracy, controls rejected, and confusions. Evaluation and practice recordings stay outside training.
 
-Recordings include the original Core Motion timestamps and rotation rate (rad/s) and user acceleration (g) on all three axes. Slots, superseded takes, sample rates, and evaluation results are in `dataset.json`. Use **本機錄製** to find them. The app resumes evaluation rounds after relaunch. Datasets from the earlier spoken-and-silent version still load: their silent takes keep training, spoken takes are ignored, and old evaluations show the combined model's result.
+Recordings include the original Core Motion timestamps and rotation rate (rad/s) and user acceleration (g) on all three axes. Slots, superseded takes, sample rates, and evaluation results are in `dataset.json`. Use **本機錄製檔** to find them. The app resumes evaluation rounds after relaunch. Datasets from the earlier spoken-and-silent version still load: their silent takes keep training, spoken takes are ignored, and old evaluations show the combined model's result.
 
 ## Measure
 
@@ -31,7 +33,9 @@ Leave-one-slot-out cross-validation over the stored dataset, without recording a
 "dist/Silent Dictation.app/Contents/MacOS/SilentDictation" --cross-validate [dataset-folder]
 ```
 
-The folder defaults to `~/Library/Application Support/Silent Dictation/`.
+The folder defaults to `~/Library/Application Support/Silent Dictation/`. Takes whose phrase has no training example in their fold are counted as skipped, not scored.
+
+## Test
 
 ```sh
 swift test -c release
