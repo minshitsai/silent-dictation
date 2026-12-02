@@ -207,7 +207,9 @@ struct Trace: Codable {
         let values = (0..<Self.steps).flatMap { step in
             position[(step * Self.channels)..<((step + 1) * Self.channels)] + velocity[(step * Self.channels)..<((step + 1) * Self.channels)]
         }
-        return Shape(values: values, channels: 2 * Self.channels)
+        // Mouthing shows most in rotation about Y and Z, so those channels count more.
+        let weights = [1, 1.5, 1.5, 1, 1, 1.0]
+        return Shape(values: values.enumerated().map { $1 * weights[$0 % Self.channels] }, channels: 2 * Self.channels)
     }
 
     private static func unitSpread(_ values: [Double]) -> [Double] {
