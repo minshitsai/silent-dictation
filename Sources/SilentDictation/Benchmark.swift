@@ -55,15 +55,29 @@ func runBenchmark(folder: URL) -> Int32 {
         let training = try ModelBundle.loadExamples(dataset.trainingTakes, store: store)
         let fresh = try ModelBundle.loadExamples(freshTakes, store: store)
         let started = Date()
-        _ = MotionClassifier(training)
+        let classifier = MotionClassifier(training)
         let trainingSeconds = Date().timeIntervalSince(started)
+        let scratch = DatasetStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: scratch.folder) }
+        _ = try scratch.load()
+        let saved = ModelBundle(phrases: dataset.phrases, trainingIDs: [], classifier: classifier)
+        try scratch.writeModel(saved)
+        let opening = Date()
+        _ = try scratch.readModel(saved.id)
+        let openingSeconds = Date().timeIntervalSince(opening)
         let (a, forward, backward) = Benchmark.run(training: training, fresh: fresh)
         let b = forward + backward
         let phraseTakes = training.filter { $0.label != nil }.count
         print("takes: train \(phraseTakes) phrase + \(training.count - phraseTakes) controls, fresh \(a.trials) phrase + \(a.controls) controls")
         print("A  top1 \(a.top1)/\(a.trials)  top3 \(a.top3)/\(a.trials)  controls rejected \(a.rejected)/\(a.controls)")
-        print("B  top1 \(b.top1)/\(b.trials)  top3 \(b.top3)/\(b.trials)  (1-5->6-10 \(forward.top1)/\(forward.top3), 6-10->1-5 \(backward.top1)/\(backward.top3))")
-        print(String(format: "training on all takes: %.2f s", trainingSeconds))
+        print(String(format: "training on all takes: %.2f s; opening the saved model: %.2f s", trainingSeconds, openingSeconds))
+        // B needs takes from both rounds 1-5 and 6-10.
+        guard forward.trials > 0, backward.trials > 0 else {
+            print("B  無資料（需要第 1 到 5 輪與第 6 到 10 輪的錄製）")
+            print("A+B 只有 A")
+            return 0
+        }
+        print("B  top1 \(b.top1)/\(b.trials)  top3 \(b.top3)/\(b.trials)  (1-5->6-10 top1 \(forward.top1) top3 \(forward.top3) of \(forward.trials); 6-10->1-5 top1 \(backward.top1) top3 \(backward.top3) of \(backward.trials))")
         print("A+B top1 \(a.top1 + b.top1)/\(a.trials + b.trials)  top3 \(a.top3 + b.top3)/\(a.trials + b.trials)")
         return 0
     } catch {
