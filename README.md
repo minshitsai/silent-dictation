@@ -31,7 +31,9 @@ The phrase is pasted through the clipboard and the previous clipboard comes back
 
 The default ad-hoc signature changes with each rebuild, which can invalidate the Accessibility grant. Set `SILENT_DICTATION_SIGNING_IDENTITY` to a stable signing identity, or turn Silent Dictation off and on again in Accessibility settings after rebuilding.
 
-Untested: whether AirPods motion keeps streaming while another app is frontmost. If the stream stops, the app cancels the take and says so in its window.
+Closing the window keeps the app and ⌃⌥D running. Choose **Window → Silent Dictation** to bring the window back, or press ⌘Q to quit.
+
+Untested: whether AirPods motion keeps streaming while another app is frontmost. If the stream stops, the app beeps, cancels the take, and says so in its window.
 
 ## Local Whistle
 

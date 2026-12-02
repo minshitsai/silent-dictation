@@ -91,6 +91,7 @@ final class Session: ObservableObject {
     private var autoStop: Timer?
     private var runtime: WhistleRuntime?
     private var hotKey: GlobalHotKey?
+    private var activity: NSObjectProtocol?
 
     init(store: DatasetStore = DatasetStore()) {
         self.store = store
@@ -111,6 +112,7 @@ final class Session: ObservableObject {
             guard let self else { return }
             self.motion = state
             if state.rate == nil, self.capture != nil {
+                if self.isDictating { NSSound.beep() }
                 self.cancelRecording("The AirPods stream stopped. Reconnect them and redo this take.")
             }
         }
@@ -121,6 +123,9 @@ final class Session: ObservableObject {
                 hotKey = try GlobalHotKey { [weak self] in
                     Task { @MainActor in self?.toggleDictation() }
                 }
+                // App Nap would throttle the motion watchdog and paste timers while another app is frontmost.
+                activity = ProcessInfo.processInfo.beginActivity(
+                    options: .userInitiatedAllowingIdleSystemSleep, reason: "Global dictation hotkey")
             } catch {
                 message = error.localizedDescription
             }
@@ -249,7 +254,7 @@ final class Session: ObservableObject {
     }
 
     func savePhrases(_ inputs: [String]) throws {
-        guard !isBusy else { return }
+        guard !isBusy else { throw PrototypeError.message("Stop the current take, then save.") }
         let texts = inputs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         let keys = texts.map { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current) }
         guard texts.count == Dataset.defaultPhrases.count, texts.allSatisfy({ !$0.isEmpty && $0.count <= 80 }),
@@ -367,6 +372,7 @@ final class Session: ObservableObject {
             try store.writeMotion(recording.samples, id: take.id)
             try save(take, trace: trace, prompt: recording.prompt)
         } catch {
+            if case .dictation = recording.prompt { NSSound.beep() }
             store.removeUncommittedFiles(recording.id)
             message = error.localizedDescription
         }
