@@ -23,6 +23,16 @@ The **Live motion** sidebar shows the last three seconds of rotation rate and us
 
 Recordings include the original Core Motion timestamps and rotation rate (rad/s) and user acceleration (g) on all three axes. Spoken captures also store mono 16-bit, 16 kHz WAV files and the host uptime when audio recording started. Phase labels, pair slots, superseded takes, transcripts, sample rates, and evaluation results are in `dataset.json`. Use **Local recordings** to find them. The app resumes incomplete pairs and evaluation rounds after relaunch.
 
+## Dictate into any app
+
+Press **⌃⌥D** in any app to start a silent take, mouth one trained phrase, and press **⌃⌥D** again to insert it into the frontmost app. The take also stops by itself after 12 seconds. It needs a current trained model, streaming AirPods motion, and Accessibility access. The first press asks for it; allow Silent Dictation in System Settings → Privacy & Security → Accessibility. Only confident predictions are inserted. A best guess or an unsure result beeps and shows in **Try it**. Dictation takes are stored like practice takes and stay outside training.
+
+The phrase is pasted through the clipboard and the previous clipboard comes back half a second later, unless you copied something in between. Pasting bypasses the composition of Chinese input methods such as Zhuyin and Pinyin, so Traditional Chinese phrases insert exactly. ⌃⌥D avoids ⌃Space and ⌃⌥Space, which switch input sources.
+
+The default ad-hoc signature changes with each rebuild, which can invalidate the Accessibility grant. Set `SILENT_DICTATION_SIGNING_IDENTITY` to a stable signing identity, or turn Silent Dictation off and on again in Accessibility settings after rebuilding.
+
+Untested: whether AirPods motion keeps streaming while another app is frontmost. If the stream stops, the app cancels the take and says so in its window.
+
 ## Local Whistle
 
 The app uses the installed Memo Agent Python runtime and local `whistle.cact` weights through the Cactus Whistle file API. It does not launch Memo Agent or write to its files. The defaults look under `~/dev/memo-agent/state/`. For another local installation, set `SILENT_DICTATION_WHISTLE_PYTHON` and `SILENT_DICTATION_WHISTLE_WEIGHTS` when launching.
