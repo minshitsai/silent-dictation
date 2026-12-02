@@ -195,15 +195,30 @@ struct Trace: Codable {
             return values[index] - mean
         }
         let amplitude = max(0.025, Self.rms(centered))
-        var scaled = centered.map { $0 / amplitude }
         // Give every channel unit spread so a strong rotation channel does not hide subtle jaw motion.
-        for channel in 0..<Self.channels {
-            let indices = Array(stride(from: channel, to: scaled.count, by: Self.channels))
-            let mean = indices.reduce(0.0) { $0 + scaled[$1] } / Double(Self.steps)
-            let spread = max(0.05, (indices.reduce(0.0) { $0 + pow(scaled[$1] - mean, 2) } / Double(Self.steps)).squareRoot())
-            for index in indices { scaled[index] = (scaled[index] - mean) / spread }
+        let position = Self.unitSpread(centered.map { $0 / amplitude })
+        // Velocity channels: central differences, one-sided at the ends.
+        let velocity = Self.unitSpread(position.indices.map { index in
+            let step = index / Self.channels
+            let before = index - (step > 0 ? Self.channels : 0)
+            let after = index + (step < Self.steps - 1 ? Self.channels : 0)
+            return (position[after] - position[before]) / Double((after - before) / Self.channels)
+        })
+        let values = (0..<Self.steps).flatMap { step in
+            position[(step * Self.channels)..<((step + 1) * Self.channels)] + velocity[(step * Self.channels)..<((step + 1) * Self.channels)]
         }
-        return Shape(values: scaled, channels: Self.channels)
+        return Shape(values: values, channels: 2 * Self.channels)
+    }
+
+    private static func unitSpread(_ values: [Double]) -> [Double] {
+        var result = values
+        for channel in 0..<channels {
+            let indices = Array(stride(from: channel, to: values.count, by: channels))
+            let mean = indices.reduce(0.0) { $0 + values[$1] } / Double(steps)
+            let spread = max(0.05, (indices.reduce(0.0) { $0 + pow(values[$1] - mean, 2) } / Double(steps)).squareRoot())
+            for index in indices { result[index] = (values[index] - mean) / spread }
+        }
+        return result
     }
 
     private static func rms(_ values: [Double]) -> Double {
