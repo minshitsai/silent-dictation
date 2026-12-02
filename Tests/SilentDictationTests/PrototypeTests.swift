@@ -106,6 +106,16 @@ struct PrototypeTests {
         model.version -= 1
         try store.writeModel(model)
         #expect(throws: PrototypeError.self) { try store.readModel(model.id) }
+
+        // A version 2 file holds 40-step traces, which must be refused before they are read.
+        let file = folder.appendingPathComponent("models/\(model.id.uuidString).json")
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var classifier = try #require(json["classifier"] as? [String: Any])
+        classifier["examples"] = [["label": UUID().uuidString, "slotIndex": 1, "trace": ["values": Array(repeating: 0.0, count: 240)]]]
+        json["classifier"] = classifier
+        json["version"] = 2
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        #expect(throws: PrototypeError.self) { try store.readModel(model.id) }
     }
 
     @Test func phraseRidgeScoresTheMouthedPhraseHighest() throws {

@@ -32,8 +32,8 @@ enum Benchmark {
     /// `forward` trains on rounds 1-5 and tests 6-10; `backward` is the reverse.
     static func run(training: [Example], fresh: [Example]) -> (a: Score, forward: Score, backward: Score) {
         let controls = training.filter { $0.label == nil }
-        let early = training.filter { $0.label != nil && ($0.slotIndex ?? 0) <= 5 }
-        let late = training.filter { $0.label != nil && ($0.slotIndex ?? 0) > 5 }
+        let early = training.filter { $0.label != nil && ($0.slotIndex.map { $0 <= 5 } ?? false) }
+        let late = training.filter { $0.label != nil && ($0.slotIndex.map { $0 > 5 } ?? false) }
         return (score(train: training, test: fresh),
                 score(train: early + controls, test: late),
                 score(train: late + controls, test: early))
@@ -59,8 +59,8 @@ func runBenchmark(folder: URL) -> Int32 {
         let trainingSeconds = Date().timeIntervalSince(started)
         let (a, forward, backward) = Benchmark.run(training: training, fresh: fresh)
         let b = forward + backward
-        let phraseCount = training.filter { $0.label != nil }.count
-        print("takes: train \(phraseCount) phrase + \(training.count - phraseCount) controls, fresh \(a.trials) phrase + \(a.controls) controls")
+        let phraseTakes = training.filter { $0.label != nil }.count
+        print("takes: train \(phraseTakes) phrase + \(training.count - phraseTakes) controls, fresh \(a.trials) phrase + \(a.controls) controls")
         print("A  top1 \(a.top1)/\(a.trials)  top3 \(a.top3)/\(a.trials)  controls rejected \(a.rejected)/\(a.controls)")
         print("B  top1 \(b.top1)/\(b.trials)  top3 \(b.top3)/\(b.trials)  (1-5->6-10 \(forward.top1)/\(forward.top3), 6-10->1-5 \(backward.top1)/\(backward.top3))")
         print(String(format: "training on all takes: %.2f s", trainingSeconds))

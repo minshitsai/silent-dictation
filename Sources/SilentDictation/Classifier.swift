@@ -61,6 +61,26 @@ struct ModelBundle: Codable {
         }
     }
 
+    private enum CodingKeys: String, CodingKey { case version, id, trainedAt, phrases, trainingIDs, classifier }
+
+    /// The version is checked first: an older classifier's stored traces do not fit the current shape.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        guard version == Self.currentVersion else { throw PrototypeError.message("模型版本已過期。") }
+        id = try container.decode(UUID.self, forKey: .id)
+        trainedAt = try container.decode(Date.self, forKey: .trainedAt)
+        phrases = try container.decode([Phrase].self, forKey: .phrases)
+        trainingIDs = try container.decode([UUID].self, forKey: .trainingIDs)
+        classifier = try container.decode(MotionClassifier.self, forKey: .classifier)
+    }
+
+    init(phrases: [Phrase], trainingIDs: [UUID], classifier: MotionClassifier) {
+        self.phrases = phrases
+        self.trainingIDs = trainingIDs
+        self.classifier = classifier
+    }
+
     func predict(_ trace: Trace?) -> Prediction {
         guard let trace, let match = classifier.match(trace) else { return .unsure }
         let candidates = match.ranked.compactMap { id in phrases.first { $0.id == id } }
@@ -114,13 +134,13 @@ struct MotionClassifier: Codable {
         self.examples = examples
         shapes = examples.map(\.trace.shape)
         let phrases = examples.filter { $0.label != nil }
-        let shapes = zip(examples, self.shapes).filter { $0.0.label != nil }.map(\.1)
-        ridge = PhraseRidge(shapes: shapes, labels: phrases.compactMap(\.label))
+        let phraseShapes = zip(examples, shapes).filter { $0.0.label != nil }.map(\.1)
+        ridge = PhraseRidge(shapes: phraseShapes, labels: phrases.compactMap(\.label))
         let ownDistances = phrases.indices.compactMap { index -> Double? in
             let query = phrases[index]
             return phrases.indices.lazy
                 .filter { phrases[$0].label == query.label && phrases[$0].slotIndex != query.slotIndex }
-                .map { shapes[index].distance(to: shapes[$0]) }
+                .map { phraseShapes[index].distance(to: phraseShapes[$0]) }
                 .min()
         }.sorted()
         let percentileIndex = Int((Double(max(0, ownDistances.count - 1)) * 0.85).rounded(.up))
@@ -173,7 +193,7 @@ struct MotionClassifier: Codable {
         let close = ranked.dropFirst().first.map { $0.value <= best.value * 1.12 + 0.002 } ?? false
         let order = ridge.map { fused($0, shape: shape, distances: scores) } ?? accepted.map(\.key)
         return Match(ranked: Array(order.prefix(Self.candidateLimit)),
-                     tentative: close || best.value > calibration.typicalDistance)
+                     tentative: close || best.value > calibration.typicalDistance || order.first != best.key)
     }
 
     /// Orders all phrases by the equal-weight sum of standardized ridge scores and standardized negative DTW scores.
@@ -184,7 +204,7 @@ struct MotionClassifier: Codable {
             return values.map { ($0 - mean) / (spread > 0 ? spread : 1) }
         }
         let learned = standardized(ridge.scores(shape))
-        let warped = standardized(ridge.classes.map { distances[$0] ?? .infinity })
+        let warped = standardized(ridge.classes.map { distances[$0] ?? 0 })
         let combined = zip(learned, warped).map { 0.5 * $0 - 0.5 * $1 }
         return ridge.classes.indices.sorted { combined[$0] == combined[$1] ? $0 < $1 : combined[$0] > combined[$1] }
             .map { ridge.classes[$0] }
@@ -226,6 +246,7 @@ struct Trace: Codable {
             position[(step * Self.channels)..<((step + 1) * Self.channels)] + velocity[(step * Self.channels)..<((step + 1) * Self.channels)]
         }
         // Mouthing shows most in rotation about Y and Z, so those channels count more.
+        // Each 12-value step holds six motion then six velocity channels; both halves get the same weights.
         let weights = [1, 1.5, 1.5, 1, 1, 1.0]
         return Shape(values: values.enumerated().map { $1 * weights[$0 % Self.channels] }, channels: 2 * Self.channels)
     }

@@ -115,9 +115,8 @@ struct PhraseRidge {
                         for (d, dilation) in dilations.enumerated() {
                             let column = channel * perChannel + (k * dilations.count + d) * quantiles.count
                             let padded = (k + d) % 2 == 0
-                            var low = padded ? 0 : 4 * dilation
-                            var high = padded ? steps : steps - 4 * dilation
-                            if high <= low { (low, high) = (0, steps) }
+                            let low = padded ? 0 : 4 * dilation
+                            let high = padded ? steps : steps - 4 * dilation
                             let length = high - low
                             for e in 0..<n {
                                 let x = series[e]

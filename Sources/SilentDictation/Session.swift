@@ -76,7 +76,7 @@ final class Session: ObservableObject {
             dataset = try store.load()
             if let id = dataset.modelID { model = try? store.readModel(id) }
             if let evaluation = activeEvaluation {
-                evaluationModel = try? store.readModel(evaluation.modelID)
+                evaluationModel = evaluation.modelID == model?.id ? model : try? store.readModel(evaluation.modelID)
             }
             moveToNextCollection()
         } catch {
