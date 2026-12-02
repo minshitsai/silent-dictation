@@ -78,13 +78,20 @@ struct UtteranceDetectorTests {
     }
 
     @Test func longUtteranceIsCutAtFifteenSeconds() throws {
-        let levels = Array(repeating: quiet, count: frames(1)) + Array(repeating: loud, count: frames(20))
+        // Speech with a short breath every second, for 20 seconds.
+        let breath = Array(repeating: loud, count: frames(0.9)) + Array(repeating: quiet, count: frames(0.1))
+        let levels = Array(repeating: quiet, count: frames(1)) + Array(repeating: breath, count: 20).flatMap { $0 }
             + Array(repeating: quiet, count: frames(2))
         let found = run(levels)
-        let first = try #require(found.first)
-        #expect(found.count == 2)
-        #expect(abs(first.end - 16.3) < 0.001)
-        #expect(abs(found[1].end - 21.3) < 0.001)
+        try #require(found.count == 2)
+        #expect(abs(found[0].end - 16.2) < 0.001)
+        #expect(abs(found[1].start - 15.7) < 0.001)
+        #expect(abs(found[1].end - 21.2) < 0.001)
+    }
+
+    @Test func steadyLouderNoiseStopsAfterOneCut() {
+        let levels = Array(repeating: quiet, count: frames(2)) + Array(repeating: loud, count: frames(60))
+        #expect(run(levels).count == 1)
     }
 
     @Test func shortBlipIsDropped() {

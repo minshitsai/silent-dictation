@@ -26,6 +26,7 @@ struct UtteranceDetector {
     private var onset: Double?
     private var speaking = false
     private var lastLoudEnd = 0.0
+    private var quietestDB = Double.infinity
     private var remainder: [Float] = []
     private var remainderStart = 0.0
 
@@ -57,7 +58,12 @@ struct UtteranceDetector {
 
         if speaking, let onset {
             if loud { lastLoudEnd = frameEnd }
-            if frameEnd - onset >= Self.maximumSeconds { return finish(onset: onset) }
+            quietestDB = min(quietestDB, level)
+            if frameEnd - onset >= Self.maximumSeconds {
+                // Steady noise louder than the floor would otherwise be cut into 15 s segments forever.
+                floorDB = max(floor, quietestDB)
+                return finish(onset: onset)
+            }
             if !loud, frameEnd - lastLoudEnd >= Self.endSilenceSeconds { return finish(onset: onset) }
             return nil
         }
@@ -78,6 +84,7 @@ struct UtteranceDetector {
     private mutating func finish(onset: Double) -> Utterance? {
         speaking = false
         self.onset = nil
+        quietestDB = .infinity
         guard lastLoudEnd - onset >= Self.minimumSeconds else { return nil }
         return Utterance(start: onset - Self.preRollSeconds, end: lastLoudEnd + Self.postRollSeconds)
     }
