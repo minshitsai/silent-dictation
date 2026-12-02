@@ -162,7 +162,7 @@ final class Session: ObservableObject {
     }
 
     func selectPhrase(_ phraseID: UUID) {
-        let index = (1...Dataset.takeGoal).first {
+        let index = (1...Dataset.rounds).first {
             dataset.take(in: Slot(phraseID: phraseID, index: $0)) == nil
         } ?? 1
         selectSlot(Slot(phraseID: phraseID, index: index))
@@ -183,9 +183,11 @@ final class Session: ObservableObject {
     }
 
     func moveToNextCollection() {
-        if let slot = dataset.nextSlot { selectSlot(slot) }
-        else if let index = dataset.nextControl { selectControl(index) }
-        else { selectedSlot = nil; selectedControl = nil }
+        switch dataset.nextStep {
+        case let .slot(slot): selectSlot(slot)
+        case let .control(index): selectControl(index)
+        case nil: selectedSlot = nil; selectedControl = nil
+        }
     }
 
     func savePhrases(_ drafts: [Phrase]) throws {

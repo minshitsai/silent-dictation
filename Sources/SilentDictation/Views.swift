@@ -162,7 +162,7 @@ struct WorkspaceView: View {
                             HStack {
                                 Text(phrase.text).lineLimit(1)
                                 Spacer(minLength: 5)
-                                Text("\(session.dataset.takeCount(for: phrase.id))/\(Dataset.takeGoal)")
+                                Text("\(session.dataset.takeCount(for: phrase.id))/\(Dataset.rounds)")
                                     .monospacedDigit().foregroundStyle(.secondary)
                             }
                             .font(.callout)
@@ -173,7 +173,7 @@ struct WorkspaceView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(session.isBusy || session.loadingError != nil)
-                        .accessibilityLabel("\(phrase.text)，已錄 \(session.dataset.takeCount(for: phrase.id)) 次，共 \(Dataset.takeGoal) 次")
+                        .accessibilityLabel("\(phrase.text)，已錄 \(session.dataset.takeCount(for: phrase.id)) 次，共 \(Dataset.rounds) 次")
                     }
                 }
             }
@@ -220,7 +220,7 @@ struct WorkspaceView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("收集無聲錄製").font(.title2.weight(.semibold))
-                Text("已錄 \(session.takeCount) / \(session.dataset.phrases.count * Dataset.takeGoal) 次 · 對照組 \(session.controlCount) / \(Dataset.trainingControls.count)")
+                Text("已錄 \(session.takeCount) / \(session.dataset.phrases.count * Dataset.rounds) 次 · 對照組 \(session.controlCount) / \(Dataset.trainingControls.count)")
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
             }
 
@@ -232,7 +232,7 @@ struct WorkspaceView: View {
                     } else if let selectedControl = session.selectedControl {
                         Picker("對照組", selection: Binding(get: { selectedControl }, set: { session.selectControl($0) })) {
                             ForEach(Dataset.trainingControls.indices, id: \.self) { index in
-                                Text("\(index + 1). \(Dataset.trainingControls[index].title)").tag(index)
+                                Text(controlName(index)).tag(index)
                             }
                         }
                         .disabled(session.isBusy)
@@ -245,12 +245,17 @@ struct WorkspaceView: View {
         }
     }
 
+    private func controlName(_ index: Int) -> String {
+        let title = Dataset.trainingControls[index].title
+        return Dataset.round(ofControl: index).map { "第 \($0) 輪 · \(title)" } ?? "\(title) \((Dataset.headControls.firstIndex(of: index) ?? 0) + 1)"
+    }
+
     private func slotPicker(_ slot: Slot) -> some View {
         HStack(spacing: 9) {
-            Picker("第幾次", selection: Binding(get: { slot.index }, set: {
+            Picker("第幾輪", selection: Binding(get: { slot.index }, set: {
                 session.selectSlot(Slot(phraseID: slot.phraseID, index: $0))
             })) {
-                ForEach(1...Dataset.takeGoal, id: \.self) { index in
+                ForEach(1...Dataset.rounds, id: \.self) { index in
                     let recorded = session.dataset.take(in: Slot(phraseID: slot.phraseID, index: index)) != nil
                     Text(recorded ? "\(index) ✓" : "\(index)").tag(index)
                 }
@@ -274,8 +279,9 @@ struct WorkspaceView: View {
                 if session.recordingAt != nil {
                     Label("錄製中", systemImage: "record.circle")
                         .font(.caption.weight(.semibold)).foregroundStyle(.red)
-                } else if let slot = session.selectedSlot, session.section == .collect {
-                    Text("第 \(slot.index) / \(Dataset.takeGoal) 次")
+                } else if session.section == .collect, let round = session.selectedSlot?.index
+                            ?? session.selectedControl.flatMap(Dataset.round(ofControl:)) {
+                    Text("第 \(round) 輪 / 共 \(Dataset.rounds) 輪")
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
@@ -349,7 +355,7 @@ struct WorkspaceView: View {
                     EvaluationReport(evaluation: evaluation)
                 } else {
                     emptyCard("用新的錄製測準確度",
-                              "每句無聲默念一次（\(Dataset.shortList) 句以內各兩次），再加 \(Dataset.trainingControls.count) 個動作對照組，順序隨機。")
+                              "每句無聲默念一次（\(Dataset.shortList) 句以內各兩次），再加 \(Dataset.evaluationControls.count) 個動作對照組，順序隨機。")
                 }
                 Button(session.latestEvaluation == nil ? "開始隨機評估" : "再評估一輪") {
                     session.beginEvaluation()
