@@ -59,6 +59,7 @@ final class Session: ObservableObject {
     @Published private(set) var message: String?
     @Published private(set) var recordingAt: Date?
     @Published private(set) var isTraining = false
+    @Published private(set) var isLoadingModel = false
     @Published private(set) var practiceResult: Prediction?
     private var practiceTakeID: UUID?
     @Published private(set) var selectedSlot: Slot?
@@ -74,11 +75,8 @@ final class Session: ObservableObject {
         self.store = store
         do {
             dataset = try store.load()
-            if let id = dataset.modelID { model = try? store.readModel(id) }
-            if let evaluation = activeEvaluation {
-                evaluationModel = evaluation.modelID == model?.id ? model : try? store.readModel(evaluation.modelID)
-            }
             moveToNextCollection()
+            loadModels()
         } catch {
             loadingError = "無法開啟本機資料集。\(error.localizedDescription)"
         }
@@ -94,8 +92,26 @@ final class Session: ObservableObject {
         }
         feed.onSample = { [weak self] sample in self?.capture?.samples.append(sample) }
         feed.start()
-        // A model saved by an older version, or before the latest takes, is retrained from the stored takes.
-        if dataset.modelID != nil && currentModel == nil { train() }
+    }
+
+    /// Opening a model rebuilds its classifier, so it happens off the main thread while collection stays usable.
+    private func loadModels() {
+        let modelID = dataset.modelID
+        let evaluationID = activeEvaluation?.modelID
+        guard modelID != nil || evaluationID != nil else { return }
+        isLoadingModel = true
+        let fileStore = store
+        Task {
+            let (loaded, evaluation) = await Task.detached(priority: .userInitiated) {
+                let loaded = modelID.flatMap { try? fileStore.readModel($0) }
+                return (loaded, evaluationID == modelID ? loaded : evaluationID.flatMap { try? fileStore.readModel($0) })
+            }.value
+            model = loaded
+            evaluationModel = evaluation
+            isLoadingModel = false
+            // A model saved by an older version, or before the latest takes, is retrained from the stored takes.
+            if dataset.modelID != nil && currentModel == nil { train() }
+        }
     }
 
     func retryMotion() { feed.retry() }
@@ -114,7 +130,7 @@ final class Session: ObservableObject {
     var takeCount: Int { dataset.phrases.reduce(0) { $0 + dataset.takeCount(for: $1.id) } }
     var controlCount: Int { Dataset.trainingControls.indices.filter { dataset.trainingControl($0) != nil }.count }
     var trainedPhraseCount: Int { dataset.phrases.filter { dataset.takeCount(for: $0.id) > 0 }.count }
-    var canTrain: Bool { trainedPhraseCount >= 2 && !isBusy && loadingError == nil }
+    var canTrain: Bool { trainedPhraseCount >= 2 && !isBusy && !isLoadingModel && loadingError == nil }
 
     var prompt: Prompt? {
         switch section {
@@ -326,7 +342,7 @@ final class Session: ObservableObject {
     }
 
     /// A round whose saved model cannot be opened can be abandoned.
-    var canBeginEvaluation: Bool { canEvaluate && !isBusy && (activeEvaluation == nil || evaluationModel == nil) }
+    var canBeginEvaluation: Bool { canEvaluate && !isBusy && !isLoadingModel && (activeEvaluation == nil || evaluationModel == nil) }
 
     func beginEvaluation() {
         guard canBeginEvaluation, let currentModel else { return }

@@ -315,6 +315,8 @@ struct WorkspaceView: View {
                     Text("已訓練的句子 · " + model.phrases.map(\.text).joined(separator: " · "))
                         .font(.callout).foregroundStyle(.secondary)
                 }
+            } else if session.isLoadingModel {
+                emptyCard("載入模型中", "約需一秒，收集錄製可以繼續。")
             } else {
                 emptyCard("請先訓練模型", "至少兩句各錄一次，再按「訓練」。")
             }
@@ -369,7 +371,9 @@ struct WorkspaceView: View {
                 Text("整輪結束後才會顯示結果。")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                if session.activeEvaluation != nil {
+                if session.isLoadingModel {
+                    emptyCard("載入模型中", "約需一秒。")
+                } else if session.activeEvaluation != nil {
                     emptyCard("無法開啟這一輪的模型", "這一輪的模型檔已無法開啟，可以開始新的一輪。")
                 } else if let evaluation = session.latestEvaluation, evaluation.finished {
                     EvaluationReport(evaluation: evaluation)
