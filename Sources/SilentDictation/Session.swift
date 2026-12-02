@@ -14,6 +14,7 @@ enum Prompt {
     case control(Int)
     case practice
     case evaluation(UUID, Int, Trial)
+    case dictation
 
     var usesMicrophone: Bool {
         if case .pair(_, _, .spoken) = self { return true }
@@ -26,6 +27,7 @@ enum Prompt {
         case let .control(index): return Dataset.trainingControls[index].title
         case .practice: return "Choose a phrase"
         case let .evaluation(_, _, trial): return trial.title
+        case .dictation: return "Silent dictation"
         }
     }
 
@@ -47,6 +49,8 @@ enum Prompt {
         case .practice: return "Silently mouth one of your trained phrases once."
         case let .evaluation(_, _, trial):
             return trial.control?.instruction ?? "Silently mouth the displayed phrase once."
+        case .dictation:
+            return "Silently mouth one of your trained phrases, then press \(GlobalHotKey.label) again to insert it into the frontmost app."
         }
     }
 }
@@ -86,6 +90,7 @@ final class Session: ObservableObject {
     private var capture: Capture?
     private var autoStop: Timer?
     private var runtime: WhistleRuntime?
+    private var hotKey: GlobalHotKey?
 
     init(store: DatasetStore = DatasetStore()) {
         self.store = store
@@ -111,6 +116,15 @@ final class Session: ObservableObject {
         }
         feed.onSample = { [weak self] sample in self?.capture?.samples.append(sample) }
         feed.start()
+        if hotKey == nil {
+            do {
+                hotKey = try GlobalHotKey { [weak self] in
+                    Task { @MainActor in self?.toggleDictation() }
+                }
+            } catch {
+                message = error.localizedDescription
+            }
+        }
         if runtime == nil { checkWhistle() }
         if currentModel?.usesLegacyClassifier == true { train() }
     }
@@ -152,6 +166,10 @@ final class Session: ObservableObject {
     }
     var canEvaluate: Bool { currentModel?.phrases.count == dataset.phrases.count }
     var isBusy: Bool { recordingAt != nil || isTraining || isRequestingMic }
+    var isDictating: Bool {
+        if case .dictation? = capture?.prompt { return true }
+        return false
+    }
     var pairedCount: Int { dataset.phrases.reduce(0) { $0 + dataset.pairCount(for: $1.id) } }
     var controlCount: Int { Dataset.trainingControls.indices.filter { dataset.trainingControl($0) != nil }.count }
     var trainedPhraseCount: Int { dataset.phrases.filter { dataset.pairCount(for: $0.id) > 0 }.count }
@@ -165,7 +183,9 @@ final class Session: ObservableObject {
             }
             if let selectedControl { return .control(selectedControl) }
             return nil
-        case .practice: return currentModel == nil ? nil : .practice
+        case .practice:
+            if isDictating { return .dictation }
+            return currentModel == nil ? nil : .practice
         case .evaluate:
             guard evaluationModel != nil, let evaluation = activeEvaluation else { return nil }
             let index = evaluation.results.count
@@ -270,6 +290,31 @@ final class Session: ObservableObject {
         }
     }
 
+    func toggleDictation() {
+        if capture != nil {
+            if isDictating { finishRecording() } else { NSSound.beep() }
+            return
+        }
+        if let reason = dictationBlocker() {
+            NSSound.beep()
+            message = reason
+            return
+        }
+        section = .practice
+        message = nil
+        NSSound(named: "Tink")?.play()
+        beginRecording(.dictation)
+    }
+
+    private func dictationBlocker() -> String? {
+        if loadingError != nil { return "Dictation needs the local dataset, which could not be opened." }
+        if isBusy { return "Wait for training or the microphone prompt to finish, then dictate." }
+        if currentModel == nil { return "Train a model before dictating." }
+        if motion.rate == nil { return "Dictation starts once AirPods motion is streaming." }
+        if !TextInserter.ensureTrusted() { return TextInserter.permissionMessage }
+        return nil
+    }
+
     private static let microphonePermissionMessage = "Allow Silent Dictation in System Settings → Privacy & Security → Microphone."
 
     private func beginRecording(_ prompt: Prompt) {
@@ -343,7 +388,7 @@ final class Session: ObservableObject {
             kind = .trainingControl
             control = Dataset.trainingControls[index]
             controlIndex = index
-        case .practice:
+        case .practice, .dictation:
             kind = .practice
         case let .evaluation(id, index, trial):
             kind = .evaluation
@@ -378,7 +423,7 @@ final class Session: ObservableObject {
             }
             updated.evaluations[position].results.append(TrialResult(takeID: take.id,
                 spoken: model.predict(trace, combined: false), combined: model.predict(trace, combined: true)))
-        case .practice: break
+        case .practice, .dictation: break
         }
         updated.takes.append(take)
         try commit(updated)
@@ -392,6 +437,15 @@ final class Session: ObservableObject {
             moveToNextCollection()
         case .practice:
             practiceResult = currentModel?.predict(trace, combined: true) ?? .unsure
+        case .dictation:
+            let result = currentModel?.predict(trace, combined: true) ?? .unsure
+            practiceResult = result
+            if let text = result.insertableText {
+                if !NSApp.isActive { TextInserter.insert(text) }
+            } else {
+                NSSound.beep()
+                message = result.phraseID == nil ? "Not inserted · Unsure" : "Not inserted · Best guess: \(result.text)"
+            }
         case .evaluation:
             break
         }

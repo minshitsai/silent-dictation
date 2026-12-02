@@ -344,6 +344,8 @@ struct WorkspaceView: View {
                     Text("Trained phrases · " + model.phrases.map(\.text).joined(separator: " · "))
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                Text("Press \(GlobalHotKey.label) in any app to dictate a trained phrase into the frontmost app.")
+                    .font(.caption).foregroundStyle(.secondary)
             } else {
                 emptyCard("Train a model first", "Finish a pair for at least two phrases, then choose Train.")
             }

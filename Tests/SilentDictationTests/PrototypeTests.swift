@@ -83,6 +83,13 @@ final class PrototypeTests: XCTestCase {
         XCTAssertEqual(restored.predict(fresh, combined: true).phraseID, testPhrase.id)
     }
 
+    func testOnlyConfidentPredictionsAreInsertable() {
+        let id = UUID()
+        XCTAssertEqual(Prediction(phraseID: id, text: "謝謝你").insertableText, "謝謝你")
+        XCTAssertNil(Prediction(phraseID: id, text: "謝謝你", tentative: true).insertableText)
+        XCTAssertNil(Prediction.unsure.insertableText)
+    }
+
     private func motion(_ channel: Int?, duration: Double, warp: Double = 1, amplitude: Double = 0.07) -> [MotionSample] {
         let steps = Int(duration * 50)
         return (0...steps).map { index in

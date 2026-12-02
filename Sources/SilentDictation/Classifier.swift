@@ -8,6 +8,7 @@ struct Prediction: Codable {
 
     static let unsure = Prediction(phraseID: nil, text: "Unsure")
     var displayText: String { tentative == true ? "\(text) (best guess)" : text }
+    var insertableText: String? { phraseID != nil && tentative != true ? text : nil }
 }
 
 struct ModelBundle: Codable {
