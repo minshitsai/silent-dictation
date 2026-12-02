@@ -96,13 +96,23 @@ struct Evaluation: Codable, Identifiable {
 }
 
 struct Dataset: Codable {
-    static let takeGoal = 5
+    static let rounds = 10
     // Training needs at least two phrases.
     static let phraseMinimum = 2
     static let phraseLimit = 50
     static let phraseLength = 40
     static let shortList = 10
-    static let trainingControls: [Control] = [.idle, .head, .idle, .head]
+    static let evaluationControls: [Control] = [.idle, .head, .idle, .head]
+    // Indices 0-3 are the original four controls; 4-11 add the idle controls for rounds 3 to 10.
+    static let trainingControls: [Control] = [.idle, .head, .idle, .head] + Array(repeating: .idle, count: 8)
+    private static let idleControls = trainingControls.indices.filter { trainingControls[$0] == .idle }
+    static let headControls = trainingControls.indices.filter { trainingControls[$0] == .head }
+
+    /// The control index of the idle take that ends `round`.
+    static func idleControl(round: Int) -> Int { idleControls[round - 1] }
+
+    /// The round an idle control ends; nil for head-movement controls.
+    static func round(ofControl index: Int) -> Int? { idleControls.firstIndex(of: index).map { $0 + 1 } }
     static let defaultPhrases = [
         "好，收到", "我晚點回你", "開會中", "謝謝", "等一下", "沒問題", "我在路上", "再說一次", "不用了", "我知道了",
         "確認", "取消", "送出", "復原", "下一個", "返回", "打電話給我", "辛苦了", "對不起", "明天見"
@@ -137,17 +147,37 @@ struct Dataset: Codable {
     }
 
     func takeCount(for phraseID: UUID) -> Int {
-        (1...Self.takeGoal).filter { take(in: Slot(phraseID: phraseID, index: $0)) != nil }.count
+        (1...Self.rounds).filter { take(in: Slot(phraseID: phraseID, index: $0)) != nil }.count
     }
 
-    var nextSlot: Slot? {
-        for phrase in phrases {
-            for index in 1...Self.takeGoal {
-                let slot = Slot(phraseID: phrase.id, index: index)
-                if take(in: slot) == nil { return slot }
+    enum Step: Equatable {
+        case slot(Slot)
+        case control(Int)
+    }
+
+    /// Round by round: one take of every phrase, then the round's idle control, with the head controls after round one.
+    /// Controls of rounds recorded back to back (as before interleaving) come after the last round.
+    var nextStep: Step? {
+        for round in 1...Self.rounds {
+            if let phrase = phrases.first(where: { take(in: Slot(phraseID: $0.id, index: round)) == nil }) {
+                return .slot(Slot(phraseID: phrase.id, index: round))
             }
+            guard isInterleaved(round), round == Self.rounds || roundTakes(round + 1).isEmpty else { continue }
+            let due = [Self.idleControl(round: round)] + (round == 1 ? Self.headControls : [])
+            if let index = due.first(where: { trainingControl($0) == nil }) { return .control(index) }
         }
-        return nil
+        return Self.trainingControls.indices.first { trainingControl($0) == nil }.map(Step.control)
+    }
+
+    private func roundTakes(_ round: Int) -> [Take] {
+        phrases.compactMap { take(in: Slot(phraseID: $0.id, index: round)) }
+    }
+
+    /// True when the round's first take came after the previous round's last take.
+    private func isInterleaved(_ round: Int) -> Bool {
+        guard round > 1, let first = roundTakes(round).map(\.recordedAt).min(),
+              let previous = roundTakes(round - 1).map(\.recordedAt).max() else { return true }
+        return first > previous
     }
 
     func trainingControl(_ index: Int) -> Take? {
@@ -156,13 +186,9 @@ struct Dataset: Codable {
         }
     }
 
-    var nextControl: Int? {
-        Self.trainingControls.indices.first { trainingControl($0) == nil }
-    }
-
     var trainingTakes: [Take] {
         let silent = phrases.flatMap { phrase in
-            (1...Self.takeGoal).compactMap { take(in: Slot(phraseID: phrase.id, index: $0)) }
+            (1...Self.rounds).compactMap { take(in: Slot(phraseID: phrase.id, index: $0)) }
         }
         return silent + Self.trainingControls.indices.compactMap(trainingControl)
     }
@@ -170,7 +196,7 @@ struct Dataset: Codable {
     func evaluationTrials() -> [Trial] {
         let repeats = phrases.count <= Self.shortList ? 2 : 1
         let phraseTrials = phrases.flatMap { Array(repeating: Trial(phrase: $0, control: nil), count: repeats) }
-        return (phraseTrials + Self.trainingControls.map { Trial(phrase: nil, control: $0) }).shuffled()
+        return (phraseTrials + Self.evaluationControls.map { Trial(phrase: nil, control: $0) }).shuffled()
     }
 }
 

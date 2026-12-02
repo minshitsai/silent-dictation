@@ -117,6 +117,46 @@ struct PrototypeTests {
         #expect(trials.filter { $0.control != nil }.count == 4)
     }
 
+    @Test func collectionGoesRoundByRoundWithAnIdleControlAfterEachRound() throws {
+        var dataset = Dataset()
+        dataset.phrases = Array(dataset.phrases.prefix(3))
+        let steps = recordAll(&dataset, from: 0)
+
+        var expected: [Dataset.Step] = []
+        for round in 1...Dataset.rounds {
+            expected += dataset.phrases.map { .slot(Slot(phraseID: $0.id, index: round)) }
+            expected.append(.control(Dataset.idleControl(round: round)))
+            if round == 1 { expected += Dataset.headControls.map { .control($0) } }
+        }
+        #expect(steps == expected)
+        #expect(Dataset.trainingControls.filter { $0 == .idle }.count == Dataset.rounds)
+        #expect((1...Dataset.rounds).allSatisfy { Dataset.round(ofControl: Dataset.idleControl(round: $0)) == $0 })
+        #expect(Dataset.headControls.allSatisfy { Dataset.round(ofControl: $0) == nil })
+    }
+
+    @Test func backToBackDatasetResumesAtRoundSix() throws {
+        var dataset = Dataset()
+        dataset.phrases = Array(dataset.phrases.prefix(3))
+        var clock = 0.0
+        for phrase in dataset.phrases {
+            for slot in 1...5 {
+                clock += 1
+                dataset.takes.append(take(kind: .silent, phrase: phrase, slotIndex: slot, at: Date(timeIntervalSince1970: clock)))
+            }
+        }
+        for index in 0..<4 {
+            clock += 1
+            dataset.takes.append(take(kind: .trainingControl, controlIndex: index, at: Date(timeIntervalSince1970: clock)))
+        }
+        #expect(dataset.nextStep == .slot(Slot(phraseID: dataset.phrases[0].id, index: 6)))
+
+        let steps = recordAll(&dataset, from: clock)
+        #expect(Array(steps.prefix(4)) == dataset.phrases.map { .slot(Slot(phraseID: $0.id, index: 6)) }
+            + [.control(Dataset.idleControl(round: 6))])
+        #expect(Array(steps.suffix(3)) == (3...5).map { .control(Dataset.idleControl(round: $0)) })
+        #expect(Dataset.trainingControls.indices.allSatisfy { dataset.trainingControl($0) != nil })
+    }
+
     @Test func trainUsesSilentTakesAndControlsOnly() throws {
         let folder = temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -140,7 +180,7 @@ struct PrototypeTests {
         try store.save(dataset)
 
         let loaded = try store.load()
-        #expect(loaded.nextSlot == Slot(phraseID: testPhrase.id, index: 2))
+        #expect(loaded.nextStep == .slot(Slot(phraseID: loaded.phrases[2].id, index: 1)))
         let fitted = try ModelBundle.train(dataset: loaded, store: store)
         #expect(!fitted.trainingIDs.contains(outdated.id))
         #expect(!fitted.trainingIDs.contains(spoken.id))
@@ -177,7 +217,7 @@ struct PrototypeTests {
 
         for dataset in [try store.load(), try { try store.save(store.load()); return try store.load() }()] {
             #expect(dataset.trainingTakes.map(\.id) == [silent])
-            #expect(dataset.nextSlot == Slot(phraseID: phrase, index: 2))
+            #expect(dataset.nextStep == .control(Dataset.idleControl(round: 1)))
             #expect(dataset.takes.first { $0.id == spoken }?.transcript == "go ahead")
             let results = try #require(dataset.evaluations.first?.results)
             #expect(results[0].prediction.phraseID == phrase)
@@ -214,6 +254,7 @@ struct PrototypeTests {
         #expect(report.overall.trials == 9)
         #expect(report.overall.top1 == 9)
         #expect(report.controlTrials == 2)
+        #expect(report.roundGroups[1]?.trials == 9)
     }
 
     @Test func crossValidationSkipsTakesWithoutTrainingExamples() throws {
@@ -223,6 +264,23 @@ struct PrototypeTests {
         let report = CrossValidation.run(examples)
         #expect(report.overall.trials == 0)
         #expect(report.skipped == 3)
+    }
+
+    /// Records whatever `nextStep` asks for until collection is complete, one second apart.
+    private func recordAll(_ dataset: inout Dataset, from start: Double) -> [Dataset.Step] {
+        var steps: [Dataset.Step] = []
+        while let step = dataset.nextStep, steps.count < 1_000 {
+            steps.append(step)
+            let at = Date(timeIntervalSince1970: start + Double(steps.count))
+            switch step {
+            case let .slot(slot):
+                let phrase = dataset.phrases.first { $0.id == slot.phraseID }
+                dataset.takes.append(take(kind: .silent, phrase: phrase, slotIndex: slot.index, at: at))
+            case let .control(index):
+                dataset.takes.append(take(kind: .trainingControl, controlIndex: index, at: at))
+            }
+        }
+        return steps
     }
 
     private func temporaryFolder() -> URL {
@@ -243,10 +301,10 @@ struct PrototypeTests {
     }
 
     private func take(kind: TakeKind, phrase: Phrase? = nil, slotIndex: Int? = nil,
-                      controlIndex: Int? = nil) -> Take {
+                      controlIndex: Int? = nil, at recordedAt: Date = Date()) -> Take {
         Take(id: UUID(), kind: kind, phraseID: phrase?.id, label: phrase?.text, slotIndex: slotIndex,
              control: controlIndex.map { Dataset.trainingControls[$0] }, controlIndex: controlIndex,
-             evaluationID: nil, evaluationIndex: nil, recordedAt: Date(), startedAtUptime: 100,
+             evaluationID: nil, evaluationIndex: nil, recordedAt: recordedAt, startedAtUptime: 100,
              stoppedAtUptime: 102, sampleCount: 101, observedHz: 50)
     }
 }

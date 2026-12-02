@@ -18,8 +18,8 @@ The **即時動作** sidebar shows the last three seconds of rotation rate and u
 ## Collect, train, and evaluate
 
 - Press **Space** to start and **Space** again to stop. **Esc** cancels the current take. Mouth the phrase silently once per take. The app advances after each take.
-- New datasets start with 20 short Traditional Chinese replies and commands. **編輯** adds, deletes, and edits phrases: 1 to 50 distinct phrases of 1 to 40 characters. Each phrase has five take slots. Changing a phrase gives it fresh slots and keeps the earlier recordings in the archive. Selecting a recorded slot and recording again replaces that take.
-- The four training controls are two idle and two ordinary head-movement takes.
+- New datasets start with 20 short Traditional Chinese replies and commands. **編輯** adds, deletes, and edits phrases: 1 to 50 distinct phrases of 1 to 40 characters. Each phrase has ten rounds. Collection is interleaved: one take of every phrase per round, then a 保持不動 control at the end of the round; the two head-movement controls follow round one. Datasets recorded back to back continue at the first unfinished round, and their missed idle controls come after round ten. Changing a phrase gives it fresh slots and keeps the earlier recordings in the archive. Selecting a recorded slot and recording again replaces that take.
+- The twelve training controls are ten idle takes, one per round, and two ordinary head-movement takes. Evaluation still uses two of each.
 - **訓練** fits one motion-only template classifier on the silent takes. It compares time-normalized motion shapes with banded dynamic time warping and uses the controls to filter idle and head motion. The app retrains at launch when the saved model is out of date.
 - **試用** runs a fresh silent take through the model and shows up to three ranked candidates. Weak matches are marked as a best guess; controls and poor matches are rejected. **評估** saves a shuffled round with one fresh take per phrase (two when there are 10 or fewer phrases) and the four controls. Results include top-1 and top-3 accuracy, controls rejected, and confusions. Evaluation and practice recordings stay outside training.
 
@@ -27,7 +27,7 @@ Recordings include the original Core Motion timestamps and rotation rate (rad/s)
 
 ## Measure
 
-Leave-one-slot-out cross-validation over the stored dataset, without recording anything new. Each fold trains on the other slots plus the controls and tests one slot's takes; each control is also held out once. It prints per-phrase and overall top-1, top-3, and controls rejected.
+Leave-one-slot-out cross-validation over the stored dataset, without recording anything new. Each fold trains on the other slots plus the controls and tests one slot's takes; each control is also held out once. It prints per-phrase and overall top-1, top-3, and controls rejected, plus top-1 and top-3 for rounds 1 to 5 and rounds 6 to 10, so the earlier back-to-back takes can be compared with interleaved ones.
 
 ```sh
 "dist/Silent Dictation.app/Contents/MacOS/SilentDictation" --cross-validate [dataset-folder]
