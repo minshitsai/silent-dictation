@@ -60,6 +60,7 @@ final class Session: ObservableObject {
     @Published private(set) var recordingAt: Date?
     @Published private(set) var isTraining = false
     @Published private(set) var practiceResult: Prediction?
+    private var practiceTakeID: UUID?
     @Published private(set) var selectedSlot: Slot?
     @Published private(set) var selectedControl: Int?
     @Published var section: Section = .collect
@@ -175,6 +176,8 @@ final class Session: ObservableObject {
         if capture != nil { finishRecording(); return }
         guard let prompt, canRecord else { return }
         message = nil
+        practiceResult = nil
+        practiceTakeID = nil
         let startedAt = Date()
         capture = Capture(id: UUID(), prompt: prompt, startedAt: startedAt,
                           startedAtUptime: ProcessInfo.processInfo.systemUptime)
@@ -273,15 +276,33 @@ final class Session: ObservableObject {
 
         switch prompt {
         case .phrase, .control: moveToNextCollection()
-        case .practice: practiceResult = currentModel?.predict(trace) ?? .unsure
+        case .practice:
+            practiceResult = currentModel?.predict(trace) ?? .unsure
+            practiceTakeID = take.id
         case .evaluation: break
         }
     }
 
-    func train() {
+    /// Keeps the last practice take as a training example of `phraseID` and retrains.
+    func confirmPractice(_ phraseID: UUID) {
+        guard canTrain, practiceResult != nil, let id = practiceTakeID,
+              let phrase = dataset.phrases.first(where: { $0.id == phraseID }),
+              let index = dataset.takes.firstIndex(where: { $0.id == id }) else { return }
+        var updated = dataset
+        updated.takes[index].confirmedPhraseID = phraseID
+        do {
+            try commit(updated)
+            train(done: "已把這次加入「\(phrase.text)」並重新訓練。")
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func train(done: String? = nil) {
         guard canTrain else { return }
         isTraining = true
         practiceResult = nil
+        practiceTakeID = nil
         message = nil
         let snapshot = dataset
         let fileStore = store
@@ -297,7 +318,7 @@ final class Session: ObservableObject {
                 updated.modelID = trained.id
                 try commit(updated)
                 model = trained
-                message = "已用 \(trained.phrases.count) 句訓練模型。"
+                message = done ?? "已用 \(trained.phrases.count) 句訓練模型。"
             } catch {
                 message = "訓練失敗。\(error.localizedDescription)"
             }

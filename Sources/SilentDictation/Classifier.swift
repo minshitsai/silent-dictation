@@ -32,6 +32,9 @@ extension Prediction {
 }
 
 struct ModelBundle: Codable {
+    /// Raise when scoring changes; a saved model of another version is retrained from the stored takes.
+    static let currentVersion = 2
+    var version = currentVersion
     var id = UUID()
     var trainedAt = Date()
     let phrases: [Phrase]
@@ -54,7 +57,7 @@ struct ModelBundle: Codable {
             guard let trace = Trace(try store.readMotion(take.id)) else {
                 throw PrototypeError.message("有一筆訓練錄製不完整，請重錄該筆。")
             }
-            return Example(label: take.phraseID, slotIndex: take.slotIndex, trace: trace, control: take.control)
+            return Example(label: take.confirmedPhraseID ?? take.phraseID, slotIndex: take.slotIndex, trace: trace, control: take.control)
         }
     }
 
@@ -74,6 +77,8 @@ struct Example: Codable {
 
 struct MotionClassifier: Codable {
     static let candidateLimit = 3
+    /// A phrase scores the mean distance to its nearest few takes, so one lucky take decides less.
+    static let nearestPerPhrase = 2
 
     struct Calibration: Codable {
         let typicalDistance: Double
@@ -105,12 +110,15 @@ struct MotionClassifier: Codable {
         let typicalDistance = ownDistances.isEmpty ? 0.9 : ownDistances[percentileIndex]
         maxDistance = max(0.45, typicalDistance * 1.55)
 
-        let magnitudes = phrases.map { $0.trace.magnitude }
-        let idle = examples.filter { $0.control == .idle }.map { $0.trace.magnitude }.max()
+        let magnitudes = phrases.map { $0.trace.magnitude }.sorted()
+        let idle = examples.filter { $0.control == .idle }.map { $0.trace.magnitude }.sorted()
         let head = examples.filter { $0.control == .head }.map { $0.trace.magnitude }.min()
         // Learn a motion range only where controls and phrases are separated in the training set.
-        let minimum = idle.flatMap { idle in
-            magnitudes.min().flatMap { $0 > idle ? ($0 + idle) / 2 : nil }
+        // The idle bound uses the typical idle take and the quietest phrases, so one restless idle take cannot remove it.
+        let typicalIdle = idle.isEmpty ? nil : idle[idle.count / 2]
+        let quietPhrase = magnitudes.isEmpty ? nil : magnitudes[magnitudes.count / 20] // 5th percentile
+        let minimum = typicalIdle.flatMap { idle in
+            quietPhrase.flatMap { $0 > idle ? ($0 + idle) / 2 : nil }
         }
         let maximum = head.flatMap { head in
             magnitudes.max().flatMap { $0 < head ? ($0 + head) / 2 : nil }
@@ -124,19 +132,23 @@ struct MotionClassifier: Codable {
               magnitude <= (calibration.maximumMagnitude ?? .infinity) else { return nil }
 
         let shape = trace.relativeMotion
-        var nearestByPhrase: [UUID: Double] = [:]
+        var distancesByPhrase: [UUID: [Double]] = [:]
         var nearestControl = Double.infinity
         for example in examples {
             let distance = shape.distance(to: example.trace.relativeMotion)
             if let label = example.label {
-                nearestByPhrase[label] = min(nearestByPhrase[label] ?? .infinity, distance)
+                distancesByPhrase[label, default: []].append(distance)
             } else {
                 if example.control == .idle && calibration.minimumMagnitude != nil { continue }
                 if example.control == .head && calibration.maximumMagnitude != nil { continue }
                 nearestControl = min(nearestControl, distance)
             }
         }
-        let ranked = nearestByPhrase.sorted {
+        let scores = distancesByPhrase.mapValues { distances in
+            let nearest = distances.sorted().prefix(Self.nearestPerPhrase)
+            return nearest.reduce(0, +) / Double(nearest.count)
+        }
+        let ranked = scores.sorted {
             $0.value == $1.value ? $0.key.uuidString < $1.key.uuidString : $0.value < $1.value
         }
         let accepted = ranked.prefix { $0.value <= maxDistance && $0.value < nearestControl }
@@ -164,11 +176,19 @@ struct Trace: Codable {
             let channel = index % Self.channels
             let window = max(0, step - radius)...min(Self.steps - 1, step + radius)
             let mean = window.reduce(0.0) { $0 + values[$1 * Self.channels + channel] } / Double(window.count)
-            // Emphasize rotation and remove slower drift before comparing motion shape.
-            return (values[index] - mean) * (channel < 3 ? 2.5 : 1)
+            // Remove slower drift before comparing motion shape.
+            return values[index] - mean
         }
         let amplitude = max(0.025, Self.rms(centered))
-        return Trace(values: centered.map { $0 / amplitude })
+        var scaled = centered.map { $0 / amplitude }
+        // Give every channel unit spread so a strong rotation channel does not hide subtle jaw motion.
+        for channel in 0..<Self.channels {
+            let indices = Array(stride(from: channel, to: scaled.count, by: Self.channels))
+            let mean = indices.reduce(0.0) { $0 + scaled[$1] } / Double(Self.steps)
+            let spread = max(0.05, (indices.reduce(0.0) { $0 + pow(scaled[$1] - mean, 2) } / Double(Self.steps)).squareRoot())
+            for index in indices { scaled[index] = (scaled[index] - mean) / spread }
+        }
+        return Trace(values: scaled)
     }
 
     private static func rms(_ values: [Double]) -> Double {

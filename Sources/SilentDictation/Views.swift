@@ -78,6 +78,11 @@ struct WorkspaceView: View {
             if !event.isARepeat && session.canRecord { session.toggleRecording() }
             return nil
         }
+        if session.section == .practice, let candidates = session.practiceResult?.candidates,
+           let rank = Int(event.charactersIgnoringModifiers ?? ""), candidates.indices.contains(rank - 1) {
+            session.confirmPractice(candidates[rank - 1].id)
+            return nil
+        }
         // Esc is always consumed so AppKit never beeps.
         if event.keyCode == 53 {
             if session.recordingAt != nil { session.cancelRecording() }
@@ -324,13 +329,30 @@ struct WorkspaceView: View {
                 Text(result.text).font(.title.weight(.semibold)).foregroundStyle(Color.orange)
             }
             ForEach(Array(result.candidates.enumerated()), id: \.offset) { rank, phrase in
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text("\(rank + 1)").foregroundStyle(.secondary).monospacedDigit()
-                    Text(phrase.text)
-                        .foregroundStyle(rank > 0 ? Color.primary : result.tentative ? Color.orange : mint)
+                Button { session.confirmPractice(phrase.id) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text("\(rank + 1)").foregroundStyle(.secondary).monospacedDigit()
+                        Text(phrase.text)
+                            .foregroundStyle(rank > 0 ? Color.primary : result.tentative ? Color.orange : mint)
+                    }
+                    .font(rank == 0 ? .title.weight(.semibold) : .title3)
+                    .contentShape(Rectangle())
                 }
-                .font(rank == 0 ? .title.weight(.semibold) : .title3)
+                .buttonStyle(.plain)
+                .accessibilityLabel("確認是「\(phrase.text)」（\(rank + 1)）")
             }
+            HStack(spacing: 12) {
+                Text(result.candidates.isEmpty ? "從清單選出你默念的句子，這筆就會加入訓練。"
+                     : "按 1、2、3 或點選確認你默念的句子，這筆就會加入訓練。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Menu("其他句子") {
+                    ForEach(session.dataset.phrases) { phrase in
+                        Button(phrase.text) { session.confirmPractice(phrase.id) }
+                    }
+                }
+                .fixedSize()
+            }
+            .disabled(session.isBusy)
         }
         .card()
     }
