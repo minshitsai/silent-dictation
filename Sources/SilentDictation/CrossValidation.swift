@@ -2,8 +2,10 @@ import Foundation
 
 /// Leave-one-slot-out cross-validation over the stored silent takes and motion controls.
 enum CrossValidation {
-    /// Rounds 1-5 were recorded back to back per phrase; later rounds are interleaved.
+    /// Results are also grouped by rounds 1-5 and 6-10: the first five rounds of early datasets were recorded back to back.
     static let roundGroup = 5
+
+    static func roundGroupStart(_ slot: Int) -> Int { (slot - 1) / roundGroup * roundGroup + 1 }
 
     struct Fold {
         let train: [Int]
@@ -70,7 +72,7 @@ enum CrossValidation {
                 if let label = example.label {
                     report.phrases[label, default: Tally()].add(label, ranked)
                     if let slot = example.slotIndex {
-                        report.roundGroups[(slot - 1) / roundGroup * roundGroup + 1, default: Tally()].add(label, ranked)
+                        report.roundGroups[roundGroupStart(slot), default: Tally()].add(label, ranked)
                     }
                 } else {
                     report.controlTrials += 1

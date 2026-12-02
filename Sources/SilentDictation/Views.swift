@@ -179,7 +179,7 @@ struct WorkspaceView: View {
             }
             Button {
                 session.section = .collect
-                session.selectControl(Dataset.trainingControls.indices.first { session.dataset.trainingControl($0) == nil } ?? 0)
+                session.selectControl(session.dataset.nextControl ?? 0)
             } label: {
                 HStack {
                     Text("對照組")

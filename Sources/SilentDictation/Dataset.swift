@@ -103,7 +103,7 @@ struct Dataset: Codable {
     static let phraseLength = 40
     static let shortList = 10
     static let evaluationControls: [Control] = [.idle, .head, .idle, .head]
-    // Indices 0-3 are the original four controls; 4-11 add the idle controls for rounds 3 to 10.
+    // The first four keep the original controls so existing datasets stay valid.
     static let trainingControls: [Control] = [.idle, .head, .idle, .head] + Array(repeating: .idle, count: 8)
     private static let idleControls = trainingControls.indices.filter { trainingControls[$0] == .idle }
     static let headControls = trainingControls.indices.filter { trainingControls[$0] == .head }
@@ -111,7 +111,7 @@ struct Dataset: Codable {
     /// The control index of the idle take that ends `round`.
     static func idleControl(round: Int) -> Int { idleControls[round - 1] }
 
-    /// The round an idle control ends; nil for head-movement controls.
+    /// The round an idle control ends.
     static func round(ofControl index: Int) -> Int? { idleControls.firstIndex(of: index).map { $0 + 1 } }
     static let defaultPhrases = [
         "好，收到", "我晚點回你", "開會中", "謝謝", "等一下", "沒問題", "我在路上", "再說一次", "不用了", "我知道了",
@@ -166,17 +166,26 @@ struct Dataset: Codable {
             let due = [Self.idleControl(round: round)] + (round == 1 ? Self.headControls : [])
             if let index = due.first(where: { trainingControl($0) == nil }) { return .control(index) }
         }
-        return Self.trainingControls.indices.first { trainingControl($0) == nil }.map(Step.control)
+        return nextControl.map(Step.control)
+    }
+
+    var nextControl: Int? {
+        Self.trainingControls.indices.first { trainingControl($0) == nil }
     }
 
     private func roundTakes(_ round: Int) -> [Take] {
         phrases.compactMap { take(in: Slot(phraseID: $0.id, index: round)) }
     }
 
-    /// True when the round's first take came after the previous round's last take.
+    /// When each of the round's slots was first recorded, so redoing a take does not move it.
+    private func firstRecorded(_ round: Int) -> [Date] {
+        phrases.compactMap { phrase in
+            takes.filter { $0.kind == .silent && $0.phraseID == phrase.id && $0.slotIndex == round }.map(\.recordedAt).min()
+        }
+    }
+
     private func isInterleaved(_ round: Int) -> Bool {
-        guard round > 1, let first = roundTakes(round).map(\.recordedAt).min(),
-              let previous = roundTakes(round - 1).map(\.recordedAt).max() else { return true }
+        guard round > 1, let first = firstRecorded(round).min(), let previous = firstRecorded(round - 1).max() else { return true }
         return first > previous
     }
 

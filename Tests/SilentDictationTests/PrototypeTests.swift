@@ -122,16 +122,36 @@ struct PrototypeTests {
         dataset.phrases = Array(dataset.phrases.prefix(3))
         let steps = recordAll(&dataset, from: 0)
 
+        let idleIndexByRound = [0, 2, 4, 5, 6, 7, 8, 9, 10, 11]
         var expected: [Dataset.Step] = []
-        for round in 1...Dataset.rounds {
+        for round in 1...10 {
             expected += dataset.phrases.map { .slot(Slot(phraseID: $0.id, index: round)) }
-            expected.append(.control(Dataset.idleControl(round: round)))
-            if round == 1 { expected += Dataset.headControls.map { .control($0) } }
+            expected.append(.control(idleIndexByRound[round - 1]))
+            if round == 1 { expected += [.control(1), .control(3)] }
         }
         #expect(steps == expected)
-        #expect(Dataset.trainingControls.filter { $0 == .idle }.count == Dataset.rounds)
-        #expect((1...Dataset.rounds).allSatisfy { Dataset.round(ofControl: Dataset.idleControl(round: $0)) == $0 })
-        #expect(Dataset.headControls.allSatisfy { Dataset.round(ofControl: $0) == nil })
+        #expect(idleIndexByRound.allSatisfy { Dataset.trainingControls[$0] == .idle })
+        #expect([1, 3].allSatisfy { Dataset.trainingControls[$0] == .head })
+    }
+
+    @Test func redoingAnEarlierTakeKeepsTheCurrentRoundsIdleControlDue() throws {
+        var dataset = Dataset()
+        dataset.phrases = Array(dataset.phrases.prefix(2))
+        var clock = 0.0
+        for step in [Dataset.Step.slot(Slot(phraseID: dataset.phrases[0].id, index: 1)),
+                     .slot(Slot(phraseID: dataset.phrases[1].id, index: 1)), .control(0), .control(1), .control(3),
+                     .slot(Slot(phraseID: dataset.phrases[0].id, index: 2))] {
+            clock += 1
+            dataset.takes.append(record(step, in: dataset, at: clock))
+        }
+        clock += 1
+        let redo = record(.slot(Slot(phraseID: dataset.phrases[1].id, index: 1)), in: dataset, at: clock)
+        let original = try #require(dataset.takes.firstIndex { $0.phraseID == dataset.phrases[1].id && $0.slotIndex == 1 })
+        dataset.takes[original].supersededBy = redo.id
+        dataset.takes.append(redo)
+        clock += 1
+        dataset.takes.append(record(.slot(Slot(phraseID: dataset.phrases[1].id, index: 2)), in: dataset, at: clock))
+        #expect(dataset.nextStep == .control(2))
     }
 
     @Test func backToBackDatasetResumesAtRoundSix() throws {
@@ -266,21 +286,24 @@ struct PrototypeTests {
         #expect(report.skipped == 3)
     }
 
-    /// Records whatever `nextStep` asks for until collection is complete, one second apart.
     private func recordAll(_ dataset: inout Dataset, from start: Double) -> [Dataset.Step] {
         var steps: [Dataset.Step] = []
         while let step = dataset.nextStep, steps.count < 1_000 {
             steps.append(step)
-            let at = Date(timeIntervalSince1970: start + Double(steps.count))
-            switch step {
-            case let .slot(slot):
-                let phrase = dataset.phrases.first { $0.id == slot.phraseID }
-                dataset.takes.append(take(kind: .silent, phrase: phrase, slotIndex: slot.index, at: at))
-            case let .control(index):
-                dataset.takes.append(take(kind: .trainingControl, controlIndex: index, at: at))
-            }
+            dataset.takes.append(record(step, in: dataset, at: start + Double(steps.count)))
         }
         return steps
+    }
+
+    private func record(_ step: Dataset.Step, in dataset: Dataset, at seconds: Double) -> Take {
+        let at = Date(timeIntervalSince1970: seconds)
+        switch step {
+        case let .slot(slot):
+            let phrase = dataset.phrases.first { $0.id == slot.phraseID }
+            return take(kind: .silent, phrase: phrase, slotIndex: slot.index, at: at)
+        case let .control(index):
+            return take(kind: .trainingControl, controlIndex: index, at: at)
+        }
     }
 
     private func temporaryFolder() -> URL {
