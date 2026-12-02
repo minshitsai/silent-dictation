@@ -63,7 +63,7 @@ struct PrototypeTests {
         #expect(model.predict(nil).candidates.isEmpty)
     }
 
-    @Test func candidatesOutsideTheMatchGatesAreDropped() throws {
+    @Test func acceptedTakeListsOtherPhrasesBehindTheBestMatch() throws {
         let near = UUID()
         let far = UUID()
         var examples: [Example] = []
@@ -73,8 +73,9 @@ struct PrototypeTests {
         }
         let classifier = MotionClassifier(examples)
         let query = try #require(Trace(motion(0, duration: 1.6, warp: 1.1)))
+        // The gates decide whether a take is accepted; once it is, every phrase is ranked as a fallback candidate.
         #expect(query.shape.distance(to: examples[1].trace.shape) > classifier.maxDistance)
-        #expect(classifier.match(query)?.ranked == [near])
+        #expect(classifier.match(query)?.ranked == [near, far])
     }
 
     @Test func oneRestlessIdleTakeDoesNotRemoveTheIdleGate() throws {
@@ -105,6 +106,54 @@ struct PrototypeTests {
         model.version -= 1
         try store.writeModel(model)
         #expect(throws: PrototypeError.self) { try store.readModel(model.id) }
+    }
+
+    @Test func phraseRidgeScoresTheMouthedPhraseHighest() throws {
+        let labels = [UUID(), UUID(), UUID()]
+        var shapes: [Shape] = []
+        var trainingLabels: [UUID] = []
+        for (channel, label) in labels.enumerated() {
+            for take in 1...3 {
+                shapes.append(try #require(Trace(motion(channel, duration: 1.5, warp: 1 + 0.08 * Double(take)))).shape)
+                trainingLabels.append(label)
+            }
+        }
+        let ridge = try #require(PhraseRidge(shapes: shapes, labels: trainingLabels))
+        for (channel, label) in labels.enumerated() {
+            let scores = ridge.scores(try #require(Trace(motion(channel, duration: 1.7, warp: 1.15))).shape)
+            #expect(ridge.classes[scores.indices.max { scores[$0] < scores[$1] }!] == label)
+        }
+        #expect(PhraseRidge(shapes: Array(shapes.prefix(3)), labels: Array(trainingLabels.prefix(3))) == nil)
+    }
+
+    @Test func savedClassifierRebuildsTheSameMatches() throws {
+        var examples: [Example] = []
+        for (channel, label) in [UUID(), UUID()].enumerated() {
+            for slot in 1...2 {
+                examples.append(Example(label: label, slotIndex: slot,
+                                        trace: try #require(Trace(motion(channel, duration: 1.5, warp: 1 + 0.1 * Double(slot))))))
+            }
+        }
+        let classifier = MotionClassifier(examples)
+        let restored = try JSONDecoder().decode(MotionClassifier.self, from: JSONEncoder().encode(classifier))
+        let query = try #require(Trace(motion(1, duration: 1.6, warp: 1.2)))
+        #expect(restored.match(query)?.ranked == classifier.match(query)?.ranked)
+        #expect(restored.maxDistance == classifier.maxDistance)
+    }
+
+    @Test func benchmarkTrainsOnOneHalfOfTheRoundsAndTestsTheOther() throws {
+        var examples: [Example] = []
+        for (channel, label) in [UUID(), UUID()].enumerated() {
+            for slot in 1...10 {
+                examples.append(Example(label: label, slotIndex: slot,
+                                        trace: try #require(Trace(motion(channel, duration: 1.5, warp: 1 + 0.03 * Double(slot))))))
+            }
+        }
+        examples.append(Example(label: nil, slotIndex: nil, trace: try #require(Trace(motion(nil, duration: 1.5))), control: .idle))
+        let result = Benchmark.run(training: examples, fresh: Array(examples.prefix(3)) + [examples.last!])
+        #expect(result.forward.trials == 10 && result.backward.trials == 10)
+        #expect(result.forward.top1 == 10 && result.backward.top1 == 10)
+        #expect(result.a.trials == 3 && result.a.controls == 1 && result.a.rejected == 1)
     }
 
     @Test func phraseRevisionValidatesAndKeepsOnlyUnchangedPhrases() throws {

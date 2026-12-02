@@ -93,6 +93,8 @@ struct MotionClassifier: Codable {
 
     let examples: [Example]
     private let shapes: [Shape]
+    /// Ranks accepted takes together with the DTW scores; nil with fewer than two phrases.
+    private let ridge: PhraseRidge?
     let maxDistance: Double
     let calibration: Calibration
 
@@ -113,6 +115,7 @@ struct MotionClassifier: Codable {
         shapes = examples.map(\.trace.shape)
         let phrases = examples.filter { $0.label != nil }
         let shapes = zip(examples, self.shapes).filter { $0.0.label != nil }.map(\.1)
+        ridge = PhraseRidge(shapes: shapes, labels: phrases.compactMap(\.label))
         let ownDistances = phrases.indices.compactMap { index -> Double? in
             let query = phrases[index]
             return phrases.indices.lazy
@@ -168,8 +171,23 @@ struct MotionClassifier: Codable {
         let accepted = ranked.prefix { $0.value <= maxDistance && $0.value < nearestControl }
         guard let best = accepted.first else { return nil }
         let close = ranked.dropFirst().first.map { $0.value <= best.value * 1.12 + 0.002 } ?? false
-        return Match(ranked: accepted.prefix(Self.candidateLimit).map(\.key),
+        let order = ridge.map { fused($0, shape: shape, distances: scores) } ?? accepted.map(\.key)
+        return Match(ranked: Array(order.prefix(Self.candidateLimit)),
                      tentative: close || best.value > calibration.typicalDistance)
+    }
+
+    /// Orders all phrases by the equal-weight sum of standardized ridge scores and standardized negative DTW scores.
+    private func fused(_ ridge: PhraseRidge, shape: Shape, distances: [UUID: Double]) -> [UUID] {
+        func standardized(_ values: [Double]) -> [Double] {
+            let mean = values.reduce(0, +) / Double(values.count)
+            let spread = (values.reduce(0) { $0 + pow($1 - mean, 2) } / Double(values.count)).squareRoot()
+            return values.map { ($0 - mean) / (spread > 0 ? spread : 1) }
+        }
+        let learned = standardized(ridge.scores(shape))
+        let warped = standardized(ridge.classes.map { distances[$0] ?? .infinity })
+        let combined = zip(learned, warped).map { 0.5 * $0 - 0.5 * $1 }
+        return ridge.classes.indices.sorted { combined[$0] == combined[$1] ? $0 < $1 : combined[$0] > combined[$1] }
+            .map { ridge.classes[$0] }
     }
 }
 

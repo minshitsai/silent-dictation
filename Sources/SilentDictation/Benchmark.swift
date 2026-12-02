@@ -54,12 +54,16 @@ func runBenchmark(folder: URL) -> Int32 {
         }
         let training = try ModelBundle.loadExamples(dataset.trainingTakes, store: store)
         let fresh = try ModelBundle.loadExamples(freshTakes, store: store)
+        let started = Date()
+        _ = MotionClassifier(training)
+        let trainingSeconds = Date().timeIntervalSince(started)
         let (a, forward, backward) = Benchmark.run(training: training, fresh: fresh)
         let b = forward + backward
         let phraseCount = training.filter { $0.label != nil }.count
         print("takes: train \(phraseCount) phrase + \(training.count - phraseCount) controls, fresh \(a.trials) phrase + \(a.controls) controls")
         print("A  top1 \(a.top1)/\(a.trials)  top3 \(a.top3)/\(a.trials)  controls rejected \(a.rejected)/\(a.controls)")
         print("B  top1 \(b.top1)/\(b.trials)  top3 \(b.top3)/\(b.trials)  (1-5->6-10 \(forward.top1)/\(forward.top3), 6-10->1-5 \(backward.top1)/\(backward.top3))")
+        print(String(format: "training on all takes: %.2f s", trainingSeconds))
         print("A+B top1 \(a.top1 + b.top1)/\(a.trials + b.trials)  top3 \(a.top3 + b.top3)/\(a.trials + b.trials)")
         return 0
     } catch {
