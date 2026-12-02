@@ -77,6 +77,36 @@ struct PrototypeTests {
         #expect(classifier.match(query)?.ranked == [near])
     }
 
+    @Test func oneRestlessIdleTakeDoesNotRemoveTheIdleGate() throws {
+        let phrase = UUID()
+        var examples = try (1...3).map { slot in
+            Example(label: phrase, slotIndex: slot, trace: try #require(Trace(motion(0, duration: 1.5, warp: 1 + 0.1 * Double(slot)))))
+        }
+        for amplitude in [0.002, 0.003, 0.004, 0.2] {
+            let trace = try #require(Trace(motion(2, duration: 1.5, amplitude: amplitude, cycles: 7)))
+            examples.append(Example(label: nil, slotIndex: nil, trace: trace, control: .idle))
+        }
+        let classifier = MotionClassifier(examples)
+        #expect(classifier.calibration.minimumMagnitude != nil)
+        #expect(classifier.match(try #require(Trace(motion(0, duration: 1.5, amplitude: 0.004)))) == nil)
+        #expect(classifier.match(try #require(Trace(motion(0, duration: 1.6, warp: 1.15))))?.ranked == [phrase])
+    }
+
+    @Test func modelOfAnOlderVersionIsNotLoaded() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DatasetStore(folder: folder)
+        _ = try store.load()
+        let trace = try #require(Trace(motion(0, duration: 1.5)))
+        var model = ModelBundle(phrases: [], trainingIDs: [],
+                                classifier: MotionClassifier([Example(label: UUID(), slotIndex: 1, trace: trace)]))
+        try store.writeModel(model)
+        #expect(throws: Never.self) { try store.readModel(model.id) }
+        model.version -= 1
+        try store.writeModel(model)
+        #expect(throws: PrototypeError.self) { try store.readModel(model.id) }
+    }
+
     @Test func phraseRevisionValidatesAndKeepsOnlyUnchangedPhrases() throws {
         let dataset = Dataset()
         #expect(dataset.phrases.count == 20)
