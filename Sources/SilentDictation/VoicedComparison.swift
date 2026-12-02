@@ -44,6 +44,30 @@ enum VoicedComparison {
         return (items, missing)
     }
 
+    /// Text compared without punctuation, symbols, whitespace, or full-width forms.
+    static func phraseKey(_ text: String) -> String {
+        let ignored = CharacterSet.punctuationCharacters.union(.symbols).union(.whitespacesAndNewlines)
+        let kept = text.unicodeScalars.filter { !ignored.contains($0) }
+        return String(String.UnicodeScalarView(kept)).folding(options: [.widthInsensitive, .caseInsensitive], locale: nil)
+    }
+
+    /// The phrase a voiced transcript says, if it says exactly one of them.
+    static func phrase(for transcript: String, in phrases: [Phrase]) -> Phrase? {
+        let key = phraseKey(transcript)
+        return phrases.first { phraseKey($0.text) == key }
+    }
+
+    /// Voiced segments whose transcript is a dataset phrase, as spoken items trimmed to the utterance.
+    static func voicedItems(_ phrases: [Phrase], store: VoicedStore) -> [Item] {
+        store.segments().compactMap { segment in
+            guard let phrase = phrase(for: segment.text, in: phrases),
+                  let motion = try? store.readMotion(segment.id),
+                  let trace = Trace(VoicedStore.slice(motion, from: segment.startedAtUptime, to: segment.endedAtUptime))
+            else { return nil }
+            return Item(spoken: true, phraseID: phrase.id, slotIndex: nil, trace: trace)
+        }
+    }
+
     static func run(_ items: [Item]) -> Report {
         var report = Report()
         report.spokenCount = items.filter(\.spoken).count
@@ -116,8 +140,10 @@ func runVoicedComparison(folder: URL) -> Int32 {
     }
     do {
         let dataset = try store.load()
-        let (items, missing) = VoicedComparison.items(dataset, store: store)
-        let report = VoicedComparison.run(items)
+        let (stored, missing) = VoicedComparison.items(dataset, store: store)
+        let voicedStore = VoicedStore(folder: folder.appendingPathComponent("voiced", isDirectory: true))
+        let voiced = VoicedComparison.voicedItems(dataset.phrases, store: voicedStore)
+        let report = VoicedComparison.run(stored + voiced)
         let number = { (value: Double?) in value.map { String(format: "%.3f", $0) } ?? "無資料" }
         let percent = { (part: Int, whole: Int) in
             whole == 0 ? "無資料" : String(format: "%.1f%% (%d/%d)", Double(part) * 100 / Double(whole), part, whole)
@@ -126,7 +152,12 @@ func runVoicedComparison(folder: URL) -> Int32 {
             phrases == 0 ? "無資料" : String(format: "%.1f%%", Double(min(top, phrases)) * 100 / Double(phrases))
         }
         print("出聲與無聲比較 · 出聲 \(report.spokenCount) 筆 · 無聲 \(report.silentCount) 筆 · 動作檔缺漏或過短 \(missing) 筆")
-        if report.spokenCount == 0 { print("資料集沒有出聲錄製，出聲相關欄位為無資料。") }
+        print("背景出聲段落 \(voicedStore.segments().count) 段 · 符合句子 \(voiced.count) 段")
+        for phrase in dataset.phrases {
+            let count = voiced.filter { $0.phraseID == phrase.id }.count
+            if count > 0 { print("\(phrase.text)\t\(count)") }
+        }
+        if report.spokenCount == 0 { print("沒有出聲錄製，出聲相關欄位為無資料。") }
         print("配對\t組數\t平均距離\t中位數距離")
         for pair in VoicedComparison.Pair.allCases {
             let values = report.distances[pair] ?? []
