@@ -91,6 +91,8 @@ final class Session: ObservableObject {
             }
         }
         feed.addSampleHandler { [weak self] sample in self?.capture?.samples.append(sample) }
+        // The shared feed may already be streaming when the window first opens.
+        motion = feed.state
     }
 
     func start() {
