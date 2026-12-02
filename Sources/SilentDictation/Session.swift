@@ -356,6 +356,7 @@ final class Session: ObservableObject {
         let stopUptime = ProcessInfo.processInfo.systemUptime
         guard let recording = endRecording() else { return }
         guard let hz = MotionSample.rate(recording.samples), let trace = Trace(recording.samples) else {
+            if case .dictation = recording.prompt { NSSound.beep() }
             store.removeUncommittedFiles(recording.id)
             message = "Too little continuous motion data. Keep recording for at least half a second and try again."
             return
