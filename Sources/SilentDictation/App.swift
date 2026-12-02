@@ -8,15 +8,10 @@ enum Entry {
         let arguments = CommandLine.arguments
         if arguments.contains("--probe-motion") {
             runMotionProbe()
-        } else if let index = arguments.firstIndex(of: "--transcribe"),
-                  arguments.indices.contains(index + 1) {
-            do {
-                let runtime = try WhistleRuntime.installed()
-                print(try runtime.transcribe(URL(fileURLWithPath: arguments[index + 1])))
-            } catch {
-                fputs("\(error.localizedDescription)\n", stderr)
-                exit(1)
-            }
+        } else if let index = arguments.firstIndex(of: "--cross-validate") {
+            let path = arguments.dropFirst(index + 1).first.flatMap { $0.hasPrefix("-") ? nil : $0 }
+            let folder = path.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? DatasetStore.defaultFolder
+            exit(runCrossValidation(folder: folder))
         } else {
             SilentDictationApp.main()
         }

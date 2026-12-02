@@ -22,15 +22,15 @@ struct LiveMotionSidebar: View {
 
     private func header(isLive: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Live motion")
+            Text("即時動作")
                 .font(.subheadline.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             if isLive, let rate = motion.rate {
-                Text(String(format: "%.1f Hz · Last %.0f seconds", rate, MotionFeed.displaySeconds))
+                Text(String(format: "%.1f Hz · 最近 %.0f 秒", rate, MotionFeed.displaySeconds))
                     .monospacedDigit()
                     .foregroundStyle(.mint)
             } else {
-                Text(motion.rate == nil ? motion.title : "Waiting for fresh samples")
+                Text(motion.rate == nil ? motion.title : "等待新的動作資料")
                     .foregroundStyle(.secondary)
             }
         }
@@ -64,7 +64,7 @@ private enum MotionAxis: String, CaseIterable {
 private enum MotionQuantity {
     case rotation, acceleration
 
-    var title: String { self == .rotation ? "Rotation rate" : "User acceleration" }
+    var title: String { self == .rotation ? "旋轉速率" : "使用者加速度" }
     var unit: String { self == .rotation ? "rad/s" : "g" }
     var minimumRange: Double { self == .rotation ? 0.10 : 0.02 }
 
@@ -103,9 +103,9 @@ private struct MotionPlot: View {
             }
             plot(limit: limit)
             HStack {
-                Text("−\(Int(MotionFeed.displaySeconds)) s")
+                Text("−\(Int(MotionFeed.displaySeconds)) 秒")
                 Spacer()
-                Text("Now")
+                Text("現在")
             }
             .font(.caption2)
             .foregroundStyle(.secondary)

@@ -35,23 +35,23 @@ enum MotionState: Equatable {
 
     var title: String {
         switch self {
-        case .checking: return "Checking AirPods motion…"
-        case .unavailable: return "AirPods motion unavailable"
-        case .permissionDenied: return "Motion permission is off"
-        case .waiting: return "Waiting for motion samples"
-        case .interrupted: return "Motion stream interrupted"
-        case let .streaming(rate): return String(format: "AirPods streaming · %.1f Hz observed", rate)
+        case .checking: return "正在檢查 AirPods 動作…"
+        case .unavailable: return "無法使用 AirPods 動作"
+        case .permissionDenied: return "動作權限未開啟"
+        case .waiting: return "等待動作資料"
+        case .interrupted: return "動作串流中斷"
+        case let .streaming(rate): return String(format: "AirPods 串流中 · 實測 %.1f Hz", rate)
         }
     }
 
     var detail: String {
         switch self {
-        case .checking: return "Checking the headphone motion sensor."
-        case .unavailable: return "Wear your AirPods and connect them to this Mac in Control Center."
-        case .permissionDenied: return "Allow Silent Dictation in System Settings → Privacy & Security → Motion & Fitness."
-        case .waiting: return "Keep your AirPods in your ears and select them as sound output if samples do not arrive."
+        case .checking: return "正在檢查耳機動作感測器。"
+        case .unavailable: return "戴上 AirPods，並在控制中心連接到這台 Mac。"
+        case .permissionDenied: return "請到「系統設定」>「隱私權與安全性」>「動作與健身」允許 Silent Dictation。"
+        case .waiting: return "請保持 AirPods 戴在耳朵上；若仍沒有資料，請把它設為聲音輸出裝置。"
         case let .interrupted(reason): return reason
-        case .streaming: return "Rotation rate and user acceleration"
+        case .streaming: return "旋轉速率與使用者加速度"
         }
     }
 }

@@ -9,23 +9,33 @@ A standalone macOS 14+ prototype for recognizing a small vocabulary from AirPods
 open "dist/Silent Dictation.app"
 ```
 
-Wear your AirPods, connect them to the Mac, and select them as sound output. The app enables recording after it receives a live motion stream and shows the observed sample rate. Allow Motion & Fitness access if macOS asks. The first spoken take also needs microphone access. After granting it, press Space again when you are ready. Spoken takes use the Mac’s default input from Sound settings.
+Building needs full Xcode selected with `xcode-select`; Command Line Tools alone cannot build the SwiftUI macros.
 
-The **Live motion** sidebar shows the last three seconds of rotation rate and user acceleration on the X, Y, and Z axes. The sidebar button in the header toggles it. The plots update whenever motion is streaming, including between takes.
+Wear your AirPods, connect them to the Mac, and select them as sound output. The app enables recording after it receives a live motion stream and shows the observed sample rate. Allow Motion & Fitness access if macOS asks. The app never opens the microphone and never plays a sound: AirPods motion is its only input. The interface is in Taiwan Traditional Chinese.
+
+The **即時動作** sidebar shows the last three seconds of rotation rate and user acceleration on the X, Y, and Z axes. The sidebar button in the header toggles it. The plots update whenever motion is streaming, including between takes.
 
 ## Collect, train, and evaluate
 
-- Press **Space** to start and **Space** again to stop. **Esc** cancels the current take. Say the phrase once, then mouth the same phrase silently on the next take. The app advances after completing the pair.
-- The six phrases are editable. Each starts with five pair slots. Changing a phrase gives that phrase a fresh set of slots and retains the earlier recordings in the archive. Review a completed pair from the sidebar or **Review last pair** and choose **Redo spoken** or **Redo silent**.
-- Review the Whistle transcript after each spoken take. The displayed phrase is the label. Silent takes and controls never open the microphone. The four training controls include two idle and two ordinary head-movement takes.
-- **Train** fits two motion-only template classifiers. One uses the spoken examples and the other adds their paired silent examples, giving silent examples more weight. Both compare time-normalized motion shapes with banded dynamic time warping and use the recorded controls to filter idle and head motion. The app automatically retrains a current model from existing takes when upgrading from the original classifier.
-- **Try it** runs a fresh silent take through the combined model. Weak matches appear as **Best guess**, with a second phrase if it scored closely. **Evaluate** saves a shuffled round with two fresh silent takes per phrase and four controls. Both models score the same trials. Results include phrase accuracy, controls rejected, and confusions. Evaluation and practice recordings stay outside training.
+- Press **Space** to start and **Space** again to stop. **Esc** cancels the current take. Mouth the phrase silently once per take. The app advances after each take.
+- New datasets start with 20 short Traditional Chinese replies and commands. **編輯** adds, deletes, and edits phrases: 1 to 50 distinct phrases of 1 to 40 characters. Each phrase has five take slots. Changing a phrase gives it fresh slots and keeps the earlier recordings in the archive. Selecting a recorded slot and recording again replaces that take.
+- The four training controls are two idle and two ordinary head-movement takes.
+- **訓練** fits one motion-only template classifier on the silent takes. It compares time-normalized motion shapes with banded dynamic time warping and uses the controls to filter idle and head motion. The app retrains at launch when the saved model is out of date.
+- **試用** runs a fresh silent take through the model and shows up to three ranked candidates. Weak matches are marked as a best guess; controls and poor matches are rejected. **評估** saves a shuffled round with one fresh take per phrase (two when there are 10 or fewer phrases) and the four controls. Results include top-1 and top-3 accuracy, controls rejected, and confusions. Evaluation and practice recordings stay outside training.
 
-Recordings include the original Core Motion timestamps and rotation rate (rad/s) and user acceleration (g) on all three axes. Spoken captures also store mono 16-bit, 16 kHz WAV files and the host uptime when audio recording started. Phase labels, pair slots, superseded takes, transcripts, sample rates, and evaluation results are in `dataset.json`. Use **Local recordings** to find them. The app resumes incomplete pairs and evaluation rounds after relaunch.
+Recordings include the original Core Motion timestamps and rotation rate (rad/s) and user acceleration (g) on all three axes. Slots, superseded takes, sample rates, and evaluation results are in `dataset.json`. Use **本機錄製檔** to find them. The app resumes evaluation rounds after relaunch. Datasets from the earlier spoken-and-silent version still load: their silent takes keep training, spoken takes are ignored, and old evaluations show the combined model's result.
 
-## Local Whistle
+## Measure
 
-The app uses the installed Memo Agent Python runtime and local `whistle.cact` weights through the Cactus Whistle file API. It does not launch Memo Agent or write to its files. The defaults look under `~/dev/memo-agent/state/`. For another local installation, set `SILENT_DICTATION_WHISTLE_PYTHON` and `SILENT_DICTATION_WHISTLE_WEIGHTS` when launching.
+Leave-one-slot-out cross-validation over the stored dataset, without recording anything new. Each fold trains on the other slots plus the controls and tests one slot's takes; each control is also held out once. It prints per-phrase and overall top-1, top-3, and controls rejected.
+
+```sh
+"dist/Silent Dictation.app/Contents/MacOS/SilentDictation" --cross-validate [dataset-folder]
+```
+
+The folder defaults to `~/Library/Application Support/Silent Dictation/`. Takes whose phrase has no training example in their fold are counted as skipped, not scored.
+
+## Test
 
 ```sh
 swift test -c release

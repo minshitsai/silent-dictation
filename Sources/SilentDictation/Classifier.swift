@@ -1,13 +1,34 @@
 import Foundation
 
 struct Prediction: Codable {
-    let phraseID: UUID?
-    let text: String
-    var tentative: Bool? = nil
-    var alternative: String? = nil
+    /// Ranked best first. Empty means the take was rejected.
+    var candidates: [Phrase] = []
+    var tentative = false
 
-    static let unsure = Prediction(phraseID: nil, text: "Unsure")
-    var displayText: String { tentative == true ? "\(text) (best guess)" : text }
+    static let unsure = Prediction()
+    var phraseID: UUID? { candidates.first?.id }
+    var text: String { candidates.first?.text ?? "不確定" }
+}
+
+extension Prediction {
+    private enum CodingKeys: String, CodingKey { case candidates, tentative, phraseID, text }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tentative = try container.decodeIfPresent(Bool.self, forKey: .tentative) ?? false
+        if let candidates = try container.decodeIfPresent([Phrase].self, forKey: .candidates) {
+            self.candidates = candidates
+        } else if let id = try container.decodeIfPresent(UUID.self, forKey: .phraseID) {
+            // Older rounds saved only the top phrase.
+            candidates = [Phrase(id: id, text: try container.decode(String.self, forKey: .text))]
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(candidates, forKey: .candidates)
+        try container.encode(tentative, forKey: .tentative)
+    }
 }
 
 struct ModelBundle: Codable {
@@ -15,48 +36,45 @@ struct ModelBundle: Codable {
     var trainedAt = Date()
     let phrases: [Phrase]
     let trainingIDs: [UUID]
-    let spoken: MotionClassifier
-    let combined: MotionClassifier
-    var usesLegacyClassifier: Bool { combined.calibration == nil }
+    let classifier: MotionClassifier
 
     static func train(dataset: Dataset, store: DatasetStore) throws -> Self {
         let takes = dataset.trainingTakes
-        let examples = try takes.map { take in
-            let samples = try store.readMotion(take.id)
-            guard let trace = Trace(samples) else {
-                throw PrototypeError.message("A training recording is incomplete. Redo the affected take.")
-            }
-            return Example(label: take.phraseID, pairIndex: take.pairIndex, kind: take.kind, trace: trace,
-                           control: take.control)
-        }
-        let spoken = examples.filter { $0.kind != .silent }
-        let phraseIDs = Set(spoken.compactMap(\.label))
+        let examples = try loadExamples(takes, store: store)
+        let phraseIDs = Set(examples.compactMap(\.label))
         guard phraseIDs.count >= 2 else {
-            throw PrototypeError.message("Finish a pair for at least two different phrases to train.")
+            throw PrototypeError.message("至少要有兩句各錄過一次才能訓練。")
         }
-        let phrases = dataset.phrases.filter { phraseIDs.contains($0.id) }
-        return ModelBundle(phrases: phrases, trainingIDs: takes.map(\.id), spoken: MotionClassifier(spoken),
-                           combined: MotionClassifier(examples))
+        return ModelBundle(phrases: dataset.phrases.filter { phraseIDs.contains($0.id) },
+                           trainingIDs: takes.map(\.id), classifier: MotionClassifier(examples))
     }
 
-    func predict(_ trace: Trace?, combined useCombined: Bool) -> Prediction {
-        guard let trace, let match = (useCombined ? combined : spoken).match(trace),
-              let phrase = phrases.first(where: { $0.id == match.label }) else { return .unsure }
-        let alternative = match.alternative.flatMap { id in phrases.first(where: { $0.id == id })?.text }
-        return Prediction(phraseID: phrase.id, text: phrase.text,
-                          tentative: match.tentative ? true : nil, alternative: alternative)
+    static func loadExamples(_ takes: [Take], store: DatasetStore) throws -> [Example] {
+        try takes.map { take in
+            guard let trace = Trace(try store.readMotion(take.id)) else {
+                throw PrototypeError.message("有一筆訓練錄製不完整，請重錄該筆。")
+            }
+            return Example(label: take.phraseID, slotIndex: take.slotIndex, trace: trace, control: take.control)
+        }
+    }
+
+    func predict(_ trace: Trace?) -> Prediction {
+        guard let trace, let match = classifier.match(trace) else { return .unsure }
+        let candidates = match.ranked.compactMap { id in phrases.first { $0.id == id } }
+        return candidates.isEmpty ? .unsure : Prediction(candidates: candidates, tentative: match.tentative)
     }
 }
 
 struct Example: Codable {
     let label: UUID?
-    let pairIndex: Int?
-    let kind: TakeKind
+    let slotIndex: Int?
     let trace: Trace
     var control: Control? = nil
 }
 
 struct MotionClassifier: Codable {
+    static let candidateLimit = 3
+
     struct Calibration: Codable {
         let typicalDistance: Double
         let minimumMagnitude: Double?
@@ -64,28 +82,23 @@ struct MotionClassifier: Codable {
     }
 
     struct Match {
-        let label: UUID
+        let ranked: [UUID]
         var tentative = false
-        var alternative: UUID?
     }
 
     let examples: [Example]
     let maxDistance: Double
-    // Older models have no calibration and keep the original scoring for saved evaluation rounds.
-    let calibration: Calibration?
+    let calibration: Calibration
 
     init(_ examples: [Example]) {
         self.examples = examples
         let phrases = examples.filter { $0.label != nil }
         let shapes = phrases.map { $0.trace.relativeMotion }
-        let hasSilentTakes = phrases.contains { $0.kind == .silent }
-        // Calibrate on the same kind of take the model will try to recognize when one is available.
         let ownDistances = phrases.indices.compactMap { index -> Double? in
             let query = phrases[index]
-            guard !hasSilentTakes || query.kind == .silent else { return nil }
             return phrases.indices.lazy
-                .filter { phrases[$0].label == query.label && phrases[$0].pairIndex != query.pairIndex }
-                .map { shapes[index].distance(to: shapes[$0]) * Self.templateWeight(phrases[$0], hasSilentTakes) }
+                .filter { phrases[$0].label == query.label && phrases[$0].slotIndex != query.slotIndex }
+                .map { shapes[index].distance(to: shapes[$0]) }
                 .min()
         }.sorted()
         let percentileIndex = Int((Double(max(0, ownDistances.count - 1)) * 0.85).rounded(.up))
@@ -106,49 +119,31 @@ struct MotionClassifier: Codable {
     }
 
     func match(_ trace: Trace) -> Match? {
-        guard let calibration else { return legacyMatch(trace) }
         let magnitude = trace.magnitude
         guard magnitude >= (calibration.minimumMagnitude ?? 0),
               magnitude <= (calibration.maximumMagnitude ?? .infinity) else { return nil }
 
         let shape = trace.relativeMotion
-        let hasSilentTakes = examples.contains { $0.kind == .silent }
         var nearestByPhrase: [UUID: Double] = [:]
         var nearestControl = Double.infinity
         for example in examples {
+            let distance = shape.distance(to: example.trace.relativeMotion)
             if let label = example.label {
-                let distance = shape.distance(to: example.trace.relativeMotion) * Self.templateWeight(example, hasSilentTakes)
                 nearestByPhrase[label] = min(nearestByPhrase[label] ?? .infinity, distance)
             } else {
                 if example.control == .idle && calibration.minimumMagnitude != nil { continue }
                 if example.control == .head && calibration.maximumMagnitude != nil { continue }
-                nearestControl = min(nearestControl, shape.distance(to: example.trace.relativeMotion))
+                nearestControl = min(nearestControl, distance)
             }
         }
         let ranked = nearestByPhrase.sorted {
             $0.value == $1.value ? $0.key.uuidString < $1.key.uuidString : $0.value < $1.value
         }
-        guard let best = ranked.first, best.value <= maxDistance, best.value < nearestControl else { return nil }
-        let runnerUp = ranked.dropFirst().first
-        let close = runnerUp.map { $0.value <= best.value * 1.12 + 0.002 } ?? false
-        return Match(label: best.key, tentative: close || best.value > calibration.typicalDistance,
-                     alternative: close ? runnerUp?.key : nil)
-    }
-
-    private static func templateWeight(_ example: Example, _ hasSilentTakes: Bool) -> Double {
-        hasSilentTakes && example.kind == .spoken ? 1.25 : 1
-    }
-
-    private func legacyMatch(_ trace: Trace) -> Match? {
-        var nearestByClass: [UUID?: Double] = [:]
-        for example in examples {
-            let distance = trace.distance(to: example.trace)
-            nearestByClass[example.label] = min(nearestByClass[example.label] ?? .infinity, distance)
-        }
-        let ranked = nearestByClass.sorted { $0.value < $1.value }
-        guard let best = ranked.first, let label = best.key, best.value <= maxDistance else { return nil }
-        if ranked.count > 1 && ranked[1].value <= best.value * 1.12 + 0.002 { return nil }
-        return Match(label: label)
+        let accepted = ranked.prefix { $0.value <= maxDistance && $0.value < nearestControl }
+        guard let best = accepted.first else { return nil }
+        let close = ranked.dropFirst().first.map { $0.value <= best.value * 1.12 + 0.002 } ?? false
+        return Match(ranked: accepted.prefix(Self.candidateLimit).map(\.key),
+                     tentative: close || best.value > calibration.typicalDistance)
     }
 }
 
