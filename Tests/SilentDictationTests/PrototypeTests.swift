@@ -15,7 +15,7 @@ struct PrototypeTests {
             Example(label: second, slotIndex: 1, trace: other),
             Example(label: nil, slotIndex: nil, trace: idle)
         ])
-        #expect(reference.distance(to: newTempo) < reference.distance(to: other))
+        #expect(reference.shape.distance(to: newTempo.shape) < reference.shape.distance(to: other.shape))
         #expect(classifier.match(newTempo)?.ranked.first == first)
         #expect(classifier.match(idle) == nil)
     }
@@ -53,7 +53,7 @@ struct PrototypeTests {
         let query = try #require(Trace(motion(0, duration: 1.9, warp: 1.2)))
         let prediction = model.predict(query)
         let byDistance = examples.prefix(phrases.count).sorted {
-            query.relativeMotion.distance(to: $0.trace.relativeMotion) < query.relativeMotion.distance(to: $1.trace.relativeMotion)
+            query.shape.distance(to: $0.trace.shape) < query.shape.distance(to: $1.trace.shape)
         }
         #expect(prediction.candidates.map(\.id) == byDistance.prefix(MotionClassifier.candidateLimit).compactMap(\.label))
         #expect(prediction.candidates.count == MotionClassifier.candidateLimit)
@@ -73,7 +73,7 @@ struct PrototypeTests {
         }
         let classifier = MotionClassifier(examples)
         let query = try #require(Trace(motion(0, duration: 1.6, warp: 1.1)))
-        #expect(query.relativeMotion.distance(to: examples[1].trace.relativeMotion) > classifier.maxDistance)
+        #expect(query.shape.distance(to: examples[1].trace.shape) > classifier.maxDistance)
         #expect(classifier.match(query)?.ranked == [near])
     }
 

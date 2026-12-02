@@ -33,7 +33,7 @@ extension Prediction {
 
 struct ModelBundle: Codable {
     /// Raise when scoring changes; a saved model of another version is retrained from the stored takes.
-    static let currentVersion = 2
+    static let currentVersion = 3
     var version = currentVersion
     var id = UUID()
     var trainedAt = Date()
@@ -92,13 +92,27 @@ struct MotionClassifier: Codable {
     }
 
     let examples: [Example]
+    private let shapes: [Shape]
     let maxDistance: Double
     let calibration: Calibration
 
+    private enum CodingKeys: String, CodingKey { case examples }
+
+    /// Only the examples are stored; everything else is rebuilt from them.
+    init(from decoder: Decoder) throws {
+        self.init(try decoder.container(keyedBy: CodingKeys.self).decode([Example].self, forKey: .examples))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(examples, forKey: .examples)
+    }
+
     init(_ examples: [Example]) {
         self.examples = examples
+        shapes = examples.map(\.trace.shape)
         let phrases = examples.filter { $0.label != nil }
-        let shapes = phrases.map { $0.trace.relativeMotion }
+        let shapes = zip(examples, self.shapes).filter { $0.0.label != nil }.map(\.1)
         let ownDistances = phrases.indices.compactMap { index -> Double? in
             let query = phrases[index]
             return phrases.indices.lazy
@@ -131,11 +145,11 @@ struct MotionClassifier: Codable {
         guard magnitude >= (calibration.minimumMagnitude ?? 0),
               magnitude <= (calibration.maximumMagnitude ?? .infinity) else { return nil }
 
-        let shape = trace.relativeMotion
+        let shape = trace.shape
         var distancesByPhrase: [UUID: [Double]] = [:]
         var nearestControl = Double.infinity
-        for example in examples {
-            let distance = shape.distance(to: example.trace.relativeMotion)
+        for (example, exampleShape) in zip(examples, shapes) {
+            let distance = shape.distance(to: exampleShape)
             if let label = example.label {
                 distancesByPhrase[label, default: []].append(distance)
             } else {
@@ -160,7 +174,7 @@ struct MotionClassifier: Codable {
 }
 
 struct Trace: Codable {
-    private static let steps = 40
+    private static let steps = 64
     private static let channels = 6
     private static let scale = [0.10, 0.10, 0.10, 0.015, 0.015, 0.015]
     private let values: [Double]
@@ -169,8 +183,9 @@ struct Trace: Codable {
 
     var magnitude: Double { Self.rms(values) }
 
-    var relativeMotion: Trace {
-        let radius = 7
+    /// The motion shape compared between takes.
+    var shape: Shape {
+        let radius = 11
         let centered = values.indices.map { index in
             let step = index / Self.channels
             let channel = index % Self.channels
@@ -188,7 +203,7 @@ struct Trace: Codable {
             let spread = max(0.05, (indices.reduce(0.0) { $0 + pow(scaled[$1] - mean, 2) } / Double(Self.steps)).squareRoot())
             for index in indices { scaled[index] = (scaled[index] - mean) / spread }
         }
-        return Trace(values: scaled)
+        return Shape(values: scaled, channels: Self.channels)
     }
 
     private static func rms(_ values: [Double]) -> Double {
@@ -232,25 +247,34 @@ struct Trace: Codable {
         }
         values = centered
     }
+}
 
-    func distance(to other: Trace) -> Double {
+/// A take's normalized motion, step-major.
+struct Shape {
+    let values: [Double]
+    let channels: Int
+    var steps: Int { values.count / channels }
+
+    subscript(step: Int, channel: Int) -> Double { values[step * channels + channel] }
+
+    func distance(to other: Shape) -> Double {
         // Banded dynamic time warping compensates for uneven speaking or mouthing speed.
-        let n = Self.steps
-        let width = 9
+        let n = steps
+        let width = 14
         let penalty = 0.004
         var previous = [Double](repeating: .infinity, count: n + 1)
         previous[0] = 0
         for i in 1...n {
             var current = [Double](repeating: .infinity, count: n + 1)
-            let a = (i - 1) * Self.channels
+            let a = (i - 1) * channels
             for j in max(1, i - width)...min(n, i + width) {
-                let b = (j - 1) * Self.channels
+                let b = (j - 1) * channels
                 var cost = 0.0
-                for k in 0..<Self.channels {
+                for k in 0..<channels {
                     let delta = values[a + k] - other.values[b + k]
                     cost += delta * delta
                 }
-                current[j] = cost / Double(Self.channels)
+                current[j] = cost / Double(channels)
                     + min(previous[j - 1], min(previous[j], current[j - 1]) + penalty)
             }
             previous = current
