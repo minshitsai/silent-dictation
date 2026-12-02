@@ -69,8 +69,11 @@ final class MotionFeed {
     private(set) var samplesReceived = 0
     private(set) var lastSample: MotionSample?
     private(set) var state: MotionState = .checking
-    var onState: ((MotionState) -> Void)?
-    var onSample: ((MotionSample) -> Void)?
+    private var stateHandlers: [(MotionState) -> Void] = []
+    private var sampleHandlers: [(MotionSample) -> Void] = []
+
+    func addStateHandler(_ handler: @escaping (MotionState) -> Void) { stateHandlers.append(handler) }
+    func addSampleHandler(_ handler: @escaping (MotionSample) -> Void) { sampleHandlers.append(handler) }
 
     func displaySamples() -> [MotionSample] {
         guard state.rate != nil, let lastArrival,
@@ -101,7 +104,7 @@ final class MotionFeed {
     private func publish(_ current: MotionState) {
         guard current != state else { return }
         state = current
-        onState?(current)
+        stateHandlers.forEach { $0(current) }
     }
 
     private func check() {
@@ -161,7 +164,7 @@ final class MotionFeed {
         }
         samplesReceived += 1
         lastSample = sample
-        onSample?(sample)
+        sampleHandlers.forEach { $0(sample) }
     }
 
     deinit {
