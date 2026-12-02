@@ -54,9 +54,14 @@ struct VoicedStore {
         if !FileManager.default.fileExists(atPath: segmentsURL.path) {
             FileManager.default.createFile(atPath: segmentsURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
-        let handle = try FileHandle(forWritingTo: segmentsURL)
+        let handle = try FileHandle(forUpdating: segmentsURL)
         defer { try? handle.close() }
-        try handle.seekToEnd()
+        // A line cut short by a crash must not swallow the next one.
+        let end = try handle.seekToEnd()
+        if end > 0 {
+            try handle.seek(toOffset: end - 1)
+            if handle.readData(ofLength: 1) != Data([0x0A]) { line.insert(0x0A, at: 0) }
+        }
         try handle.write(contentsOf: line)
     }
 

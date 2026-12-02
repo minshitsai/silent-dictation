@@ -71,6 +71,7 @@ struct VoicedStatusRow: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .help(collector.status.text)
         }
     }
 }

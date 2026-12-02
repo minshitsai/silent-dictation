@@ -27,7 +27,7 @@ Recordings include the original Core Motion timestamps and rotation rate (rad/s)
 
 ## Background voiced collection
 
-Voice is used only to make training data; the product stays silent. **背景收集出聲資料** in the menu bar item (and in the main window footer) is off by default and remembered across launches. While it is on, the menu bar icon is filled with a red dot, the app keeps running after the window closes, and App Nap is off.
+Voice is used only to make training data; the product stays silent. **背景收集出聲資料** in the menu bar item (and in the main window footer) is off by default and remembered across launches. The app keeps running in the menu bar after the window closes; quit it from the menu bar item. While collection is on, the icon is filled with a red dot and App Nap is off.
 
 While on, the app listens to the default input device, finds each utterance (speech louder than the adaptive noise floor, ending after 0.7 s of quiet, cut at 15 s), transcribes it on this Mac with Apple's zh-TW speech recognizer (`requiresOnDeviceRecognition`, never the server), and saves the transcript with the AirPods motion around it. Saving pauses while AirPods motion is not streaming, and the menu says why. Utterances with no text or fewer than 8 motion samples are skipped.
 

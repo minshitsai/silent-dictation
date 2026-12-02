@@ -44,6 +44,8 @@ final class VoicedCollector: ObservableObject {
     private var audioStart = 0.0
     private var activity: NSObjectProtocol?
     private var transcribing: Task<Void, Never>?
+    /// Bumped by deleteAll so segments heard before it are not saved after it.
+    private var generation = 0
 
     init(feed: MotionFeed, store: VoicedStore = VoicedStore()) {
         self.feed = feed
@@ -109,6 +111,9 @@ final class VoicedCollector: ObservableObject {
     }
 
     func deleteAll() {
+        generation += 1
+        audio = []
+        detector = UtteranceDetector()
         do {
             try store.deleteAll()
         } catch {
@@ -152,28 +157,30 @@ final class VoicedCollector: ObservableObject {
     private func keep(_ utterance: UtteranceDetector.Utterance) {
         let window = VoicedStore.slice(motion, from: utterance.start - VoicedStore.motionMargin,
                                        to: utterance.end + VoicedStore.motionMargin)
-        guard feed.state.rate != nil, window.count >= 8, let hz = MotionSample.rate(window) else {
+        guard feed.state.rate != nil else {
             status = .noMotion
             return
         }
-        let first = max(0, Int((utterance.start - audioStart) * UtteranceDetector.sampleRate))
+        // Word times count from the utterance start, so its audio must still be in the ring.
+        let first = Int((utterance.start - audioStart) * UtteranceDetector.sampleRate)
         let last = min(audio.count, Int((utterance.end - audioStart) * UtteranceDetector.sampleRate))
-        guard first < last else { return }
+        guard window.count >= 8, let hz = MotionSample.rate(window), first >= 0, first < last else { return }
         let clip = Array(audio[first..<last])
         let device = VoicedMicrophone.deviceName
         let previous = transcribing
+        let heardIn = generation
         transcribing = Task {
             await previous?.value
-            await save(clip, utterance: utterance, motion: window, hz: hz, device: device)
+            await save(clip, utterance: utterance, motion: window, hz: hz, device: device, heardIn: heardIn)
         }
     }
 
     private func save(_ clip: [Float], utterance: UtteranceDetector.Utterance, motion: [MotionSample],
-                      hz: Double, device: String?) async {
+                      hz: Double, device: String?, heardIn: Int) async {
         do {
             let transcript = try await transcriber.transcribe(clip)
             let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard isCollecting, !text.isEmpty else { return }
+            guard isCollecting, heardIn == generation, !text.isEmpty else { return }
             let segment = VoicedSegment(startedAtUptime: utterance.start, endedAtUptime: utterance.end, text: text,
                                         words: transcript.words, sampleCount: motion.count, observedHz: hz,
                                         inputDevice: device)

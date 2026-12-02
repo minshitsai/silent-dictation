@@ -176,3 +176,22 @@ struct VoicedStoreTests {
         #expect(items.first.map { $0.trace.relativeMotion.distance(to: expected.relativeMotion) } == 0)
     }
 }
+
+struct VoicedStoreRecoveryTests {
+    @Test func appendAfterACutShortLineKeepsTheNewSegment() throws {
+        let store = VoicedStore(folder: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true))
+        let segment = VoicedSegment(startedAtUptime: 1, endedAtUptime: 2, text: "謝謝", words: [],
+                                    sampleCount: 50, observedHz: 50, inputDevice: nil)
+        try store.append(segment, motion: [])
+        let url = store.folder.appendingPathComponent("segments.jsonl")
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("{\"id\":\"cut".utf8))
+        try handle.close()
+        let next = VoicedSegment(startedAtUptime: 3, endedAtUptime: 4, text: "確認", words: [],
+                                 sampleCount: 50, observedHz: 50, inputDevice: nil)
+        try store.append(next, motion: [])
+        #expect(store.segments().map(\.text) == ["謝謝", "確認"])
+    }
+}
