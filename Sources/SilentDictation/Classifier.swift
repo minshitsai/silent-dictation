@@ -8,6 +8,7 @@ struct Prediction: Codable {
     static let unsure = Prediction()
     var phraseID: UUID? { candidates.first?.id }
     var text: String { candidates.first?.text ?? "不確定" }
+    var insertableText: String? { tentative ? nil : candidates.first?.text }
 }
 
 extension Prediction {

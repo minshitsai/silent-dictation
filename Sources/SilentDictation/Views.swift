@@ -315,6 +315,8 @@ struct WorkspaceView: View {
                     Text("已訓練的句子 · " + model.phrases.map(\.text).joined(separator: " · "))
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                Text("在任何 App 按 \(GlobalHotKey.label)，就能把已訓練的句子貼到最前面的 App。")
+                    .font(.caption).foregroundStyle(.secondary)
             } else {
                 emptyCard("請先訓練模型", "至少兩句各錄一次，再按「訓練」。")
             }

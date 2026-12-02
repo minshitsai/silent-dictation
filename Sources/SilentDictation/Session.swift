@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 enum Section: String, CaseIterable, Identifiable {
@@ -12,6 +13,7 @@ enum Prompt {
     case control(Int)
     case practice
     case evaluation(UUID, Int, Trial)
+    case dictation
 
     var title: String {
         switch self {
@@ -19,6 +21,7 @@ enum Prompt {
         case let .control(index): return Dataset.trainingControls[index].title
         case .practice: return "任選一句"
         case let .evaluation(_, _, trial): return trial.title
+        case .dictation: return "無聲聽寫"
         }
     }
 
@@ -37,6 +40,7 @@ enum Prompt {
         case .practice: return "無聲默念一句已訓練的句子。"
         case let .evaluation(_, _, trial):
             return trial.control?.instruction ?? "無聲默念畫面上的句子一次。"
+        case .dictation: return "無聲默念一句已訓練的句子，再按一次 \(GlobalHotKey.label) 把它貼到最前面的 App。"
         }
     }
 }
@@ -69,6 +73,8 @@ final class Session: ObservableObject {
     private let feed = MotionFeed()
     private var capture: Capture?
     private var autoStop: Timer?
+    private var hotKey: GlobalHotKey?
+    private var activity: NSObjectProtocol?
 
     init(store: DatasetStore = DatasetStore()) {
         self.store = store
@@ -89,11 +95,24 @@ final class Session: ObservableObject {
             guard let self else { return }
             self.motion = state
             if state.rate == nil, self.capture != nil {
+                if self.isDictating { NSApp.requestUserAttention(.informationalRequest) }
                 self.cancelRecording("AirPods 動作串流中斷。請重新連線後重錄這一次。")
             }
         }
         feed.onSample = { [weak self] sample in self?.capture?.samples.append(sample) }
         feed.start()
+        if hotKey == nil {
+            do {
+                hotKey = try GlobalHotKey { [weak self] in
+                    Task { @MainActor in self?.toggleDictation() }
+                }
+                // App Nap would throttle the motion watchdog and paste timers while another app is frontmost.
+                activity = ProcessInfo.processInfo.beginActivity(
+                    options: .userInitiatedAllowingIdleSystemSleep, reason: "Global dictation hotkey")
+            } catch {
+                message = error.localizedDescription
+            }
+        }
         // A model saved by an older version, or before the latest takes, is retrained from the stored takes.
         if dataset.modelID != nil && currentModel == nil { train() }
     }
@@ -111,6 +130,10 @@ final class Session: ObservableObject {
     }
     var canEvaluate: Bool { currentModel?.phrases.count == dataset.phrases.count }
     var isBusy: Bool { recordingAt != nil || isTraining }
+    var isDictating: Bool {
+        if case .dictation? = capture?.prompt { return true }
+        return false
+    }
     var takeCount: Int { dataset.phrases.reduce(0) { $0 + dataset.takeCount(for: $1.id) } }
     var controlCount: Int { Dataset.trainingControls.indices.filter { dataset.trainingControl($0) != nil }.count }
     var trainedPhraseCount: Int { dataset.phrases.filter { dataset.takeCount(for: $0.id) > 0 }.count }
@@ -124,7 +147,9 @@ final class Session: ObservableObject {
             }
             if let selectedControl { return .control(selectedControl) }
             return nil
-        case .practice: return currentModel == nil ? nil : .practice
+        case .practice:
+            if isDictating { return .dictation }
+            return currentModel == nil ? nil : .practice
         case .evaluate:
             guard evaluationModel != nil, let evaluation = activeEvaluation else { return nil }
             let index = evaluation.results.count
@@ -167,7 +192,7 @@ final class Session: ObservableObject {
     }
 
     func savePhrases(_ drafts: [Phrase]) throws {
-        guard !isBusy else { return }
+        guard !isBusy else { throw PrototypeError.message("請先結束目前的錄製再儲存。") }
         try commit(dataset.revisingPhrases(drafts))
         moveToNextCollection()
     }
@@ -175,6 +200,35 @@ final class Session: ObservableObject {
     func toggleRecording() {
         if capture != nil { finishRecording(); return }
         guard let prompt, canRecord else { return }
+        begin(prompt)
+    }
+
+    func toggleDictation() {
+        if capture != nil {
+            if isDictating { finishRecording() }
+            return
+        }
+        if let reason = dictationBlocker() {
+            message = reason
+            NSApp.requestUserAttention(.informationalRequest)
+            return
+        }
+        section = .practice
+        begin(.dictation)
+        // The app never plays sounds, so the Dock badge is the cue that a hotkey take is running.
+        NSApp.dockTile.badgeLabel = "●"
+    }
+
+    private func dictationBlocker() -> String? {
+        if loadingError != nil { return "無法開啟本機資料集，不能聽寫。" }
+        if isTraining { return "訓練完成後再聽寫。" }
+        if currentModel == nil { return "請先訓練模型再聽寫。" }
+        if motion.rate == nil { return "AirPods 動作開始串流後才能聽寫。" }
+        if !TextInserter.ensureTrusted() { return TextInserter.permissionMessage }
+        return nil
+    }
+
+    private func begin(_ prompt: Prompt) {
         message = nil
         practiceResult = nil
         practiceTakeID = nil
@@ -193,6 +247,7 @@ final class Session: ObservableObject {
         recordingAt = nil
         autoStop?.invalidate()
         autoStop = nil
+        NSApp.dockTile.badgeLabel = nil
         return previous
     }
 
@@ -206,6 +261,7 @@ final class Session: ObservableObject {
         let stopUptime = ProcessInfo.processInfo.systemUptime
         guard let recording = endRecording() else { return }
         guard let hz = MotionSample.rate(recording.samples), let trace = Trace(recording.samples) else {
+            if case .dictation = recording.prompt { NSApp.requestUserAttention(.informationalRequest) }
             message = "連續動作資料太少。請至少錄半秒後再試一次。"
             return
         }
@@ -214,6 +270,7 @@ final class Session: ObservableObject {
             try store.writeMotion(recording.samples, id: take.id)
             try save(take, trace: trace, prompt: recording.prompt)
         } catch {
+            if case .dictation = recording.prompt { NSApp.requestUserAttention(.informationalRequest) }
             store.removeUncommittedFiles(recording.id)
             message = error.localizedDescription
         }
@@ -236,7 +293,7 @@ final class Session: ObservableObject {
             kind = .trainingControl
             control = Dataset.trainingControls[index]
             controlIndex = index
-        case .practice:
+        case .practice, .dictation:
             kind = .practice
         case let .evaluation(id, index, trial):
             kind = .evaluation
@@ -269,7 +326,7 @@ final class Session: ObservableObject {
                 throw PrototypeError.message("評估找不到對應的模型與題目。")
             }
             updated.evaluations[position].results.append(TrialResult(takeID: take.id, prediction: model.predict(trace)))
-        case .practice: break
+        case .practice, .dictation: break
         }
         updated.takes.append(take)
         try commit(updated)
@@ -279,6 +336,16 @@ final class Session: ObservableObject {
         case .practice:
             practiceResult = currentModel?.predict(trace) ?? .unsure
             practiceTakeID = take.id
+        case .dictation:
+            let result = currentModel?.predict(trace) ?? .unsure
+            practiceResult = result
+            practiceTakeID = take.id
+            if let text = result.insertableText {
+                if !NSApp.isActive { TextInserter.insert(text) }
+            } else {
+                message = result.phraseID == nil ? "未貼上 · 不確定" : "未貼上 · 最可能是「\(result.text)」"
+                NSApp.requestUserAttention(.informationalRequest)
+            }
         case .evaluation: break
         }
     }

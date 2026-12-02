@@ -25,6 +25,16 @@ The **即時動作** sidebar shows the last three seconds of rotation rate and u
 
 Recordings include the original Core Motion timestamps and rotation rate (rad/s) and user acceleration (g) on all three axes. Slots, superseded takes, sample rates, and evaluation results are in `dataset.json`. Use **本機錄製檔** to find them. The app resumes evaluation rounds after relaunch. Datasets from the earlier spoken-and-silent version still load: their silent takes keep training, spoken takes are ignored, and old evaluations show the combined model's result.
 
+## Dictate into any app
+
+Press **⌃⌥D** in any app to start a silent take, mouth one trained phrase, and press **⌃⌥D** again to paste it into the frontmost app. After 12 seconds the take stops and pastes by itself. It needs a current trained model, streaming AirPods motion, and Accessibility access: the first press with a model and streaming motion asks for it, so allow Silent Dictation in System Settings → Privacy & Security → Accessibility. While a hotkey take runs, the Dock icon shows a dot. Only confident top-1 predictions are pasted. A best guess, an unsure result, or a failed take bounces the Dock icon once and shows the reason in **試用**. Hotkey takes are stored like practice takes: they stay outside training unless you confirm one in **試用**.
+
+The phrase is pasted through the clipboard, and the previous clipboard comes back half a second later unless you copied something in between. Pasting bypasses the composition of Chinese input methods such as Zhuyin and Pinyin, so Traditional Chinese phrases arrive exactly. ⌃⌥D avoids ⌃Space and ⌃⌥Space, which switch input sources.
+
+Closing the window keeps the app and ⌃⌥D running. Choose **Window → Silent Dictation** to bring the window back, or press ⌘Q to quit. The default ad-hoc signature changes with each rebuild, which can invalidate the Accessibility grant. Set `SILENT_DICTATION_SIGNING_IDENTITY` to a stable signing identity, or turn Silent Dictation off and on again in Accessibility settings after rebuilding.
+
+Untested: whether AirPods motion keeps streaming while another app is frontmost. If the stream stops, the take is cancelled and the Dock icon bounces.
+
 ## Measure
 
 Leave-one-slot-out cross-validation over the stored dataset, without recording anything new. Each fold trains on the other slots plus the controls and tests one slot's takes; each control is also held out once. It prints per-phrase and overall top-1, top-3, and controls rejected, plus top-1 and top-3 for rounds 1 to 5 and rounds 6 to 10, so the earlier back-to-back takes can be compared with interleaved ones.

@@ -3,6 +3,13 @@ import Foundation
 import Testing
 
 struct PrototypeTests {
+    @Test func onlyConfidentPredictionsAreInsertable() {
+        let phrase = Phrase(text: "謝謝你")
+        #expect(Prediction(candidates: [phrase]).insertableText == "謝謝你")
+        #expect(Prediction(candidates: [phrase], tentative: true).insertableText == nil)
+        #expect(Prediction.unsure.insertableText == nil)
+    }
+
     @Test func timeWarpMatchesDifferentTempoAndRejectsControls() throws {
         let first = UUID()
         let second = UUID()
