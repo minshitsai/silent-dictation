@@ -96,7 +96,8 @@ struct Evaluation: Codable, Identifiable {
 }
 
 struct Dataset: Codable {
-    static let rounds = 10
+    /// Collection goal per phrase; accuracy stops rising after about four rounds. Takes from earlier, longer goals still train.
+    static let rounds = 5
     // Training needs at least two phrases.
     static let phraseMinimum = 2
     static let phraseLimit = 50
@@ -104,7 +105,7 @@ struct Dataset: Codable {
     static let shortList = 10
     static let evaluationControls: [Control] = [.idle, .head, .idle, .head]
     // The first four keep the original controls so existing datasets stay valid.
-    static let trainingControls: [Control] = [.idle, .head, .idle, .head] + Array(repeating: .idle, count: 8)
+    static let trainingControls: [Control] = [.idle, .head, .idle, .head] + Array(repeating: .idle, count: rounds - 2)
     private static let idleControls = trainingControls.indices.filter { trainingControls[$0] == .idle }
     static let headControls = trainingControls.indices.filter { trainingControls[$0] == .head }
 
@@ -195,11 +196,16 @@ struct Dataset: Codable {
         }
     }
 
+    /// Every live silent take and control, including rounds and controls beyond the current goal.
     var trainingTakes: [Take] {
+        let live = takes.filter { $0.supersededBy == nil }
         let silent = phrases.flatMap { phrase in
-            (1...Self.rounds).compactMap { take(in: Slot(phraseID: phrase.id, index: $0)) }
+            live.filter { $0.kind == .silent && $0.phraseID == phrase.id && $0.slotIndex != nil }
+                .sorted { $0.slotIndex! < $1.slotIndex! }
         }
-        return silent + Self.trainingControls.indices.compactMap(trainingControl)
+        let controls = live.filter { $0.kind == .trainingControl && $0.controlIndex != nil }
+            .sorted { $0.controlIndex! < $1.controlIndex! }
+        return silent + controls
     }
 
     func evaluationTrials() -> [Trial] {

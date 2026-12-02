@@ -152,9 +152,10 @@ struct PrototypeTests {
         dataset.phrases = Array(dataset.phrases.prefix(3))
         let steps = recordAll(&dataset, from: 0)
 
-        let idleIndexByRound = [0, 2, 4, 5, 6, 7, 8, 9, 10, 11]
+        let idleIndexByRound = [0, 2, 4, 5, 6]
+        #expect(Dataset.trainingControls.count == 7)
         var expected: [Dataset.Step] = []
-        for round in 1...10 {
+        for round in 1...5 {
             expected += dataset.phrases.map { .slot(Slot(phraseID: $0.id, index: round)) }
             expected.append(.control(idleIndexByRound[round - 1]))
             if round == 1 { expected += [.control(1), .control(3)] }
@@ -184,7 +185,7 @@ struct PrototypeTests {
         #expect(dataset.nextStep == .control(2))
     }
 
-    @Test func backToBackDatasetResumesAtRoundSix() throws {
+    @Test func backToBackDatasetOnlyNeedsItsRemainingIdleControls() throws {
         var dataset = Dataset()
         dataset.phrases = Array(dataset.phrases.prefix(3))
         var clock = 0.0
@@ -198,13 +199,28 @@ struct PrototypeTests {
             clock += 1
             dataset.takes.append(take(kind: .trainingControl, controlIndex: index, at: Date(timeIntervalSince1970: clock)))
         }
-        #expect(dataset.nextStep == .slot(Slot(phraseID: dataset.phrases[0].id, index: 6)))
-
-        let steps = recordAll(&dataset, from: clock)
-        #expect(Array(steps.prefix(4)) == dataset.phrases.map { .slot(Slot(phraseID: $0.id, index: 6)) }
-            + [.control(Dataset.idleControl(round: 6))])
-        #expect(Array(steps.suffix(3)) == (3...5).map { .control(Dataset.idleControl(round: $0)) })
+        #expect(recordAll(&dataset, from: clock) == (3...5).map { .control(Dataset.idleControl(round: $0)) })
         #expect(Dataset.trainingControls.indices.allSatisfy { dataset.trainingControl($0) != nil })
+    }
+
+    @Test func tenRoundDatasetIsCompleteAndTrainsOnEveryTake() throws {
+        var dataset = Dataset()
+        dataset.phrases = Array(dataset.phrases.prefix(3))
+        var clock = 0.0
+        for slot in 1...10 {
+            for phrase in dataset.phrases {
+                clock += 1
+                dataset.takes.append(take(kind: .silent, phrase: phrase, slotIndex: slot, at: Date(timeIntervalSince1970: clock)))
+            }
+        }
+        for (index, control) in ([.idle, .head, .idle, .head] + Array(repeating: Control.idle, count: 8)).enumerated() {
+            clock += 1
+            dataset.takes.append(take(kind: .trainingControl, control: control, controlIndex: index, at: Date(timeIntervalSince1970: clock)))
+        }
+        #expect(dataset.nextStep == nil)
+        #expect(dataset.phrases.allSatisfy { dataset.takeCount(for: $0.id) == Dataset.rounds })
+        #expect(dataset.trainingTakes.count == 3 * 10 + 12)
+        #expect(Set(dataset.trainingTakes.map(\.id)) == Set(dataset.takes.map(\.id)))
     }
 
     @Test func trainUsesSilentTakesAndControlsOnly() throws {
@@ -353,10 +369,10 @@ struct PrototypeTests {
         }
     }
 
-    private func take(kind: TakeKind, phrase: Phrase? = nil, slotIndex: Int? = nil,
+    private func take(kind: TakeKind, phrase: Phrase? = nil, slotIndex: Int? = nil, control: Control? = nil,
                       controlIndex: Int? = nil, at recordedAt: Date = Date()) -> Take {
         Take(id: UUID(), kind: kind, phraseID: phrase?.id, label: phrase?.text, slotIndex: slotIndex,
-             control: controlIndex.map { Dataset.trainingControls[$0] }, controlIndex: controlIndex,
+             control: control ?? controlIndex.map { Dataset.trainingControls[$0] }, controlIndex: controlIndex,
              evaluationID: nil, evaluationIndex: nil, recordedAt: recordedAt, startedAtUptime: 100,
              stoppedAtUptime: 102, sampleCount: 101, observedHz: 50)
     }
